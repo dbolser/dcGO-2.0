@@ -20,7 +20,14 @@ import math
 
 import pytest
 
-from run_dcgo_human import calculate_hypergeometric_score, validate_arguments
+import numpy as np
+from scipy.stats import hypergeom
+
+from run_dcgo_human import (
+    calculate_hypergeometric_score,
+    combined_hyper_score,
+    validate_arguments,
+)
 
 
 def _args(**overrides) -> argparse.Namespace:
@@ -128,6 +135,80 @@ class TestHypergeometricScoreFailureValue:
         """No 1-100 clipping: strong tables exceed 100, depletion goes negative."""
         assert calculate_hypergeometric_score(2000, 10, 10, 50000) > 100.0
         assert calculate_hypergeometric_score(0, 10, 10, 100) < 0.0
+
+    @pytest.mark.parametrize(
+        "a, b, c, d",
+        [
+            (30, 5, 5, 200),
+            (3, 0, 0, 20000),  # a rare, perfectly associated pair
+            (2, 40, 7, 900),
+            (0, 10, 10, 100),  # depletion
+            (2000, 10, 10, 50000),
+            (1, 1, 1, 1),
+        ],
+    )
+    def test_matches_scipy_hypergeom_mean_and_sd(
+        self, a: int, b: int, c: int, d: int
+    ) -> None:
+        """Independent of the function's own algebra.
+
+        scipy's ``hypergeom(M, n, N)``: population ``M`` = all proteins, ``n``
+        of them successes = domain carriers (a + c), ``N`` draws = term
+        carriers (a + b); the statistic is the overlap ``a``.
+        """
+        dist = hypergeom(M=a + b + c + d, n=a + c, N=a + b)
+        expected = (a - dist.mean()) / dist.std()
+        assert calculate_hypergeometric_score(a, b, c, d) == pytest.approx(
+            expected, rel=1e-9
+        )
+
+
+class TestCombinedHyperScore:
+    """The exported h-score is the smaller of the overall and relative scores."""
+
+    OVERALL = (60, 0, 0, 90)  # a perfect association in a universe of 150
+    #: The same pair inside its parental background of 90 proteins: still
+    #: perfect, but a smaller population, so a smaller z-score.
+    RELATIVE = [[60, 0], [0, 30]]
+
+    def _tables(self, *tables: list[list[int]]) -> np.ndarray:
+        return np.array(tables, dtype=np.int32)
+
+    def test_relative_inference_off_gives_the_overall_score(self) -> None:
+        overall = calculate_hypergeometric_score(*self.OVERALL)
+        assert combined_hyper_score(0, *self.OVERALL, None) == overall
+
+    def test_the_smaller_relative_score_governs(self) -> None:
+        overall = calculate_hypergeometric_score(*self.OVERALL)
+        relative = calculate_hypergeometric_score(60, 0, 0, 30)
+        assert relative < overall
+        score = combined_hyper_score(0, *self.OVERALL, self._tables(self.RELATIVE))
+        assert score == relative
+
+    def test_the_smaller_overall_score_governs(self) -> None:
+        """min, not "always the relative one"."""
+        weak_overall = (5, 20, 20, 200)
+        overall = calculate_hypergeometric_score(*weak_overall)
+        assert calculate_hypergeometric_score(60, 0, 0, 30) > overall
+        score = combined_hyper_score(0, *weak_overall, self._tables(self.RELATIVE))
+        assert score == overall
+
+    def test_an_untested_relative_table_falls_back_to_the_overall_score(self) -> None:
+        """All zeros means the relative test was never run (e.g. a root term)."""
+        overall = calculate_hypergeometric_score(*self.OVERALL)
+        untested = [[0, 0], [0, 0]]
+        assert combined_hyper_score(0, *self.OVERALL, self._tables(untested)) == overall
+
+    def test_the_index_selects_the_pairs_own_relative_table(self) -> None:
+        tables = self._tables([[0, 0], [0, 0]], self.RELATIVE)
+        overall = calculate_hypergeometric_score(*self.OVERALL)
+        assert combined_hyper_score(0, *self.OVERALL, tables) == overall
+        assert combined_hyper_score(1, *self.OVERALL, tables) < overall
+
+    def test_a_tested_relative_table_with_no_variance_scores_zero(self) -> None:
+        """Every background protein carries both: tested, and uninformative."""
+        tables = self._tables([[60, 0], [0, 0]])
+        assert combined_hyper_score(0, *self.OVERALL, tables) == 0.0
 
 
 class TestOddsRatioInterval:

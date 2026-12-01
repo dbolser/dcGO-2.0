@@ -7,6 +7,8 @@ import subprocess
 from pathlib import Path
 
 from src.run_manifest import (
+    H_SCORE_HYPERGEOMETRIC_Z,
+    UNRECORDED_PARAMETERS,
     RunManifest,
     dependency_lock_metadata,
     describe_file,
@@ -14,6 +16,7 @@ from src.run_manifest import (
     git_metadata,
     json_parameters,
     manifest_filename,
+    manifest_for_output,
     parameter_mismatches,
     same_command,
     sha256_file,
@@ -232,8 +235,161 @@ class TestParameterMismatches:
 
     def test_unrecorded_parameter_is_not_checked(self, tmp_path):
         # Runs from before a parameter existed must still be scoreable.
+        path = self._manifest(tmp_path, supra_mode="bag")
+        assert parameter_mismatches(path, {"domain_key": "interpro"}) == []
+
+    def test_a_run_from_before_the_supra_options_was_made_the_old_way(self, tmp_path):
+        """Not "unrecorded, so unchecked": such a run combined every entry in
+        positional windows and kept repeats, and must not pass for a run made
+        under today's defaults."""
         path = self._manifest(tmp_path, domain_key="interpro")
-        assert parameter_mismatches(path, {"supra_mode": "bag"}) == []
+        today = {
+            "supra_mode": "bag",
+            "supra_source": "pfam",
+            "supra_duplicates": "drop",
+        }
+        note = " (not recorded: the run predates the option)"
+        assert parameter_mismatches(path, today) == [
+            f"run supra_mode=contiguous{note}, evaluator bag",
+            f"run supra_source=all{note}, evaluator pfam",
+            f"run supra_duplicates=keep{note}, evaluator drop",
+        ]
+        assert UNRECORDED_PARAMETERS == {
+            "supra_mode": "contiguous",
+            "supra_source": "all",
+            "supra_duplicates": "keep",
+        }
+
+    def test_the_old_way_is_what_such_a_run_matches(self, tmp_path):
+        path = self._manifest(tmp_path, domain_key="interpro")
+        old = {
+            "supra_mode": "contiguous",
+            "supra_source": "all",
+            "supra_duplicates": "keep",
+        }
+        assert parameter_mismatches(path, old) == []
+
+    def test_a_bag_run_from_before_the_source_rule_is_still_an_all_run(self, tmp_path):
+        """The runs of 2026-10: supra_mode recorded, the two newer options not."""
+        path = self._manifest(tmp_path, domain_key="interpro", supra_mode="bag")
+        today = {
+            "supra_mode": "bag",
+            "supra_source": "pfam",
+            "supra_duplicates": "drop",
+        }
+        assert len(parameter_mismatches(path, today)) == 2
+        assert parameter_mismatches(path, {**today, "supra_source": "all"}) == [
+            "run supra_duplicates=keep (not recorded: the run predates the "
+            "option), evaluator drop"
+        ]
+
+    def test_recorded_supra_settings_are_compared_as_recorded(self, tmp_path):
+        path = self._manifest(
+            tmp_path, supra_mode="bag", supra_source="pfam", supra_duplicates="drop"
+        )
+        today = {
+            "supra_mode": "bag",
+            "supra_source": "pfam",
+            "supra_duplicates": "drop",
+        }
+        assert parameter_mismatches(path, today) == []
+        assert parameter_mismatches(path, {"supra_source": "all"}) == [
+            "run supra_source=pfam, evaluator all"
+        ]
+
+    def test_the_reader_is_named_in_the_message(self, tmp_path):
+        path = self._manifest(tmp_path, supra_source="all")
+        assert parameter_mismatches(
+            path, {"supra_source": "pfam"}, reader="this run"
+        ) == ["run supra_source=all, this run pfam"]
+
+    def test_a_run_from_before_paper_model_existed_is_not_a_mismatch(self, tmp_path):
+        """New manifests record ``paper_model``; older ones simply lack it."""
+        path = self._manifest(
+            tmp_path,
+            domain_key="interpro",
+            supra_mode="bag",
+            propagate_annotations=True,
+            enable_relative_inference=True,
+            enable_true_path=True,
+        )
+        expected = {"domain_key": "interpro", "supra_mode": "bag", "paper_model": True}
+        assert parameter_mismatches(path, expected) == []
+
+    def test_only_the_parameters_are_compared(self, tmp_path):
+        """analysis.h_score is not a parameter: recording it changes no check."""
+        older = tmp_path / "older.json"
+        older.write_text(json.dumps({"parameters": {"fdr_threshold": 0.01}}))
+        newer = tmp_path / "newer.json"
+        newer.write_text(
+            json.dumps(
+                {
+                    "parameters": {"fdr_threshold": 0.01},
+                    "analysis": {"h_score": H_SCORE_HYPERGEOMETRIC_Z},
+                }
+            )
+        )
+        for expected in ({"fdr_threshold": 0.01}, {"fdr_threshold": 0.001}):
+            assert parameter_mismatches(older, expected) == parameter_mismatches(
+                newer, expected
+            )
+
+
+class TestManifestForOutput:
+    """Which run wrote this file? Only a manifest that lists its bytes says."""
+
+    def _run(self, directory, status="completed", recorded_dir=None, **analysis):
+        directory.mkdir(parents=True, exist_ok=True)
+        output = directory / "domain_go_annotations_propagated.tsv"
+        output.write_text("domain\tgo_term\nD1\tGO:1\n", encoding="utf-8")
+        record = describe_file(output, role="propagated_annotations")
+        if recorded_dir is not None:
+            record["path"] = f"{recorded_dir}/{output.name}"
+        (directory / manifest_filename("go")).write_text(
+            json.dumps({"status": status, "outputs": [record], "analysis": analysis})
+        )
+        return output
+
+    def test_the_run_that_listed_the_file_is_found(self, tmp_path):
+        output = self._run(tmp_path, h_score=H_SCORE_HYPERGEOMETRIC_Z)
+        manifest = manifest_for_output(output)
+        assert manifest is not None
+        assert manifest["analysis"]["h_score"] == H_SCORE_HYPERGEOMETRIC_Z
+
+    def test_a_moved_run_directory_is_still_found(self, tmp_path):
+        # The recorded path is relative to where the run was started.
+        output = self._run(tmp_path, recorded_dir="results/elsewhere")
+        assert manifest_for_output(output) is not None
+
+    def test_a_file_changed_since_the_run_is_not_vouched_for(self, tmp_path):
+        output = self._run(tmp_path)
+        output.write_text("domain\tgo_term\nD1\tGO:2\n", encoding="utf-8")
+        assert manifest_for_output(output) is None
+
+    def test_a_run_still_in_progress_vouches_for_nothing(self, tmp_path):
+        # A re-run replaces the manifest first; the old outputs are still there.
+        output = self._run(tmp_path, status="running")
+        assert manifest_for_output(output) is None
+
+    def test_a_file_the_manifest_does_not_list_has_no_manifest(self, tmp_path):
+        self._run(tmp_path)
+        other = tmp_path / "domain_go_associations_significant.tsv"
+        other.write_text("domain\tgo_term\n", encoding="utf-8")
+        assert manifest_for_output(other) is None
+
+    def test_a_directory_without_manifests_has_none(self, tmp_path):
+        output = tmp_path / "domain_go_annotations_propagated.tsv"
+        output.write_text("domain\tgo_term\n", encoding="utf-8")
+        assert manifest_for_output(output) is None
+
+    def test_another_ontologys_manifest_beside_it_is_passed_over(self, tmp_path):
+        output = self._run(tmp_path, h_score=H_SCORE_HYPERGEOMETRIC_Z)
+        (tmp_path / manifest_filename("ec")).write_text(
+            json.dumps({"status": "completed", "outputs": []})
+        )
+        (tmp_path / manifest_filename("broken")).write_text("{not json")
+        manifest = manifest_for_output(output)
+        assert manifest is not None and manifest["analysis"]["h_score"]
 
 
 class TestSameCommand:
@@ -254,6 +410,42 @@ class TestSameCommand:
         path = self._manifest(tmp_path, ["py", "run.py", "--min-ic", "1"])
         assert not same_command(path, ["py", "run.py", "--min-ic", "2"])
         assert not same_command(path, ["py", "run.py"])
+
+    def test_only_the_command_is_compared(self, tmp_path):
+        """Manifest fields added later cannot make a finished run look stale."""
+        command = ["py", "run.py", "--ontology", "go", "--min-ic", "1"]
+        older = tmp_path / "older.json"
+        older.write_text(
+            json.dumps({"command": command, "analysis": {}, "parameters": {}})
+        )
+        newer = tmp_path / "newer.json"
+        newer.write_text(
+            json.dumps(
+                {
+                    "command": command,
+                    "analysis": {
+                        "configuration": "overall-test",
+                        "h_score": H_SCORE_HYPERGEOMETRIC_Z,
+                    },
+                    "parameters": {"paper_model": False},
+                }
+            )
+        )
+        assert same_command(older, command)
+        assert same_command(newer, command)
+
+    def test_a_shorthand_and_its_expansion_are_different_commands(self, tmp_path):
+        """Why the production matrix keeps spelling out the three stage flags."""
+        explicit = [
+            "py",
+            "run.py",
+            "--propagate-annotations",
+            "--enable-relative-inference",
+            "--enable-true-path",
+        ]
+        path = self._manifest(tmp_path, explicit)
+        assert same_command(path, explicit)
+        assert not same_command(path, ["py", "run.py", "--paper-model"])
 
     def test_no_recorded_command_never_matches(self, tmp_path):
         path = tmp_path / "m.json"

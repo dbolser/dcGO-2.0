@@ -44,7 +44,12 @@ What it reports
 * Spearman correlation of our −log10(p) against their FDR and h-score over the
   shared pairs (a calibration result, which also feeds §5).
 * The same agreement for **supra-domains** against ``SP2GO.txt`` — the only
-  external reference for our supra-domain machinery anywhere in the plan.
+  external reference for our supra-domain machinery anywhere in the plan. Our
+  observed architectures are the ones the run tested: with the run's default
+  ``--supra-duplicates drop`` a combination carried by exactly the proteins of
+  one of its own parts is not among them (``--supra-duplicates`` here must be
+  the run's). The run's ``--supra-source`` does not apply: SUPERFAMILY rows
+  are one member database and all of them combine.
 
 Usage
 -----
@@ -73,9 +78,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.annotation_source import GAFAnnotationSource  # noqa: E402
 from src.domain_annotation_parser import (  # noqa: E402
+    SUPRA_DUPLICATES,
     DomainAnnotationParser,
+    repeated_supra_domains,
     superfamily_sunid,
 )
+from src.run_manifest import manifest_filename, parameter_mismatches  # noqa: E402
 from src.vectorized_fisher import fisher_exact_parallel  # noqa: E402
 
 logger.remove()
@@ -328,7 +336,10 @@ def parse_our_associations(
 
 
 def build_universe(
-    interpro_file: Path, gaf: Path, evidence_filter: str
+    interpro_file: Path,
+    gaf: Path,
+    evidence_filter: str,
+    supra_duplicates: str = "drop",
 ) -> Tuple[
     Dict[str, Set[str]], Dict[str, Set[str]], int, Dict[Tuple[str, ...], Set[str]]
 ]:
@@ -336,7 +347,10 @@ def build_universe(
 
     Returns ``(domain → proteins, term → proteins, |universe|,
     architecture → proteins)``. The last one covers supra-domains, needed for the
-    ``SP2GO`` comparison.
+    ``SP2GO`` comparison; with ``supra_duplicates="drop"`` (the run's default)
+    it leaves out the combinations the run left out of its tests, those
+    carried by exactly the proteins of one of their own parts
+    (``repeated_supra_domains``).
     """
     parser = DomainAnnotationParser(
         max_supra_domain_length=3, min_domain_length=10, domain_key="ssf"
@@ -346,6 +360,11 @@ def build_universe(
 
     universe = set(architectures) & set(annotations)
     logger.info(f"Protein universe (SSF domains ∩ GO annotations): {len(universe):,}")
+    repeats = (
+        repeated_supra_domains(architectures, universe)
+        if supra_duplicates == "drop"
+        else set()
+    )
 
     domain_proteins: Dict[str, Set[str]] = defaultdict(set)
     supra_proteins: Dict[Tuple[str, ...], Set[str]] = defaultdict(set)
@@ -355,7 +374,8 @@ def build_universe(
         for domain in arch.single_domains:
             domain_proteins[domain].add(protein)
         for feature in arch.supra_domains:
-            supra_proteins[tuple(sorted(feature.split(",")))].add(protein)
+            if feature not in repeats:
+                supra_proteins[tuple(sorted(feature.split(",")))].add(protein)
         for term in annotations[protein]:
             term_proteins[term].add(protein)
     return domain_proteins, term_proteins, len(universe), supra_proteins
@@ -493,6 +513,16 @@ def main() -> int:
     )
     parser.add_argument("--evidence-filter", default="manual")
     parser.add_argument(
+        "--supra-duplicates",
+        default="drop",
+        choices=list(SUPRA_DUPLICATES),
+        help="The run's --supra-duplicates: 'drop' (default) leaves out of "
+        "our observed supra-domain architectures those carried by exactly "
+        "the proteins of one of their own parts, as the run left them out of "
+        "its tests; 'keep' for a run that tested them (any run made before "
+        "the option existed)",
+    )
+    parser.add_argument(
         "--their-fdr",
         type=float,
         default=1e-3,
@@ -517,6 +547,24 @@ def main() -> int:
         metrics.append((key, value, note))
         logger.info(f"  {key}: {value}  {note}")
 
+    # The architectures and the tested supra-domain family are rebuilt below:
+    # SSF-keyed, in bag mode, with --supra-duplicates. A run without a
+    # manifest is not checked.
+    manifest = args.associations.parent / manifest_filename("go")
+    if manifest.exists():
+        mismatches = parameter_mismatches(
+            manifest,
+            {
+                "domain_key": "ssf",
+                "supra_mode": "bag",
+                "supra_duplicates": args.supra_duplicates,
+            },
+        )
+        for problem in mismatches:
+            logger.error(f"Settings mismatch — {manifest}: {problem}")
+        if mismatches:
+            return 1
+
     logger.info("=" * 72)
     logger.info("VALIDATION §3 — dcGO-2.0 vs the published dcGO (Fang & Gough 2013)")
     logger.info("=" * 72)
@@ -532,7 +580,7 @@ def main() -> int:
     scop = parse_scop_des(args.scop_des)
 
     domain_proteins, term_proteins, n_universe, supra_proteins = build_universe(
-        args.interpro, args.gaf, args.evidence_filter
+        args.interpro, args.gaf, args.evidence_filter, args.supra_duplicates
     )
 
     # ---- confound 4: what fraction of their domain space is reachable ----

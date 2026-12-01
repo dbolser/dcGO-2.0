@@ -160,7 +160,7 @@ class TestGOAParser:
         assert "GO:0005737" not in protein_go_map["P23456"]
 
     def test_parse_manual_evidence(self, sample_gaf_file):
-        """Test parsing with manual evidence (non-IEA)."""
+        """Test parsing with the manual evidence allow-list."""
         parser = GOAParser(evidence_codes=MANUAL_EVIDENCE)
         protein_go_map = parser.parse_gaf_file(sample_gaf_file)
 
@@ -337,6 +337,71 @@ class TestParseGoaHuman:
         parser.parse_gaf_file(file_path)
         assert parser.statistics["filtered_nd"] == 1
 
+    #: Every evidence code of the GO evidence-code ontology in use in GAF.
+    GO_EVIDENCE_CODES = frozenset(
+        "EXP IDA IPI IMP IGI IEP HTP HDA HMP HGI HEP IBA IBD IKR IRD "
+        "ISS ISO ISA ISM IGC RCA TAS NAS IC ND IEA".split()
+    )
+    #: What 'manual' drops: IEA is one of seven codes.
+    MANUAL_DROPS = frozenset({"IEA", "ND", "HTP", "HDA", "HMP", "HGI", "HEP"})
+
+    def _one_term_per_code(self, tmp_path):
+        """A GAF with one protein per evidence code; the term encodes nothing."""
+        file_path = tmp_path / "codes.gaf.gz"
+        with gzip.open(file_path, "wt") as f:
+            f.write("!gaf-version: 2.2\n")
+            for code in sorted(self.GO_EVIDENCE_CODES):
+                f.write(
+                    f"UniProtKB\t{code}\t{code}\t\tGO:0005515\tPMID:1\t{code}\t\tF"
+                    "\t\t\tprotein\ttaxon:9606\t20210101\tGOA\n"
+                )
+        return file_path
+
+    def test_manual_drops_iea_nd_and_the_high_throughput_codes(self, tmp_path):
+        """The preset is an allow-list: exactly these seven codes fall outside."""
+        file_path = self._one_term_per_code(tmp_path)
+        kept = set(parse_goa(file_path, evidence_filter="manual"))
+        assert self.GO_EVIDENCE_CODES - kept == self.MANUAL_DROPS
+        assert kept == MANUAL_EVIDENCE
+        assert set(parse_goa(file_path, evidence_filter="all")) == (
+            self.GO_EVIDENCE_CODES
+        )
+        # High-throughput experiments are not in 'experimental' either.
+        assert set(parse_goa(file_path, evidence_filter="experimental")) == (
+            EXPERIMENTAL_EVIDENCE
+        )
+
+    def test_the_docstring_names_every_code_manual_keeps_and_drops(self):
+        """It said "exclude IEA and ND" while five more codes were dropped."""
+        doc = parse_goa.__doc__
+        manual = doc[doc.index("'manual' - ") : doc.index("'experimental' - ")]
+        keeps, drops = manual.split("Drops")
+        for code in MANUAL_EVIDENCE:
+            assert code in keeps, code
+        for code in self.MANUAL_DROPS:
+            assert code in drops, code
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "config/settings.py",
+            "src/goa_parser.py",
+            "validation/ablation.py",
+            "validation/compare_t0_interpro.py",
+            "validation/temporal_benchmark.py",
+            "validation/temporal_breadth.py",
+            "validation/temporal_surprise.py",
+        ],
+    )
+    def test_code_that_trains_on_manual_does_not_call_it_everything_but_iea(
+        self, source
+    ):
+        """Docstrings, comments and log lines of the modules that read the
+        preset. (The constant NON_IEA_EVIDENCE keeps its name.)"""
+        text = (Path(__file__).resolve().parents[2] / source).read_text()
+        for wording in ("non-IEA", "(no IEA)", "Exclude electronic (IEA) and no-data"):
+            assert wording.lower() not in text.lower(), wording
+
     def test_parse_manual(self, sample_gaf_file):
         """Test parsing with 'manual' evidence filter (default)."""
         protein_go_map = parse_goa_human(sample_gaf_file, evidence_filter="manual")
@@ -382,7 +447,7 @@ class TestEvidenceCodeConstants:
         assert len(ELECTRONIC_EVIDENCE) == 1
 
     def test_manual_evidence(self):
-        """Test manual evidence (non-IEA)."""
+        """Test the manual evidence allow-list."""
         assert "IDA" in MANUAL_EVIDENCE
         assert "IMP" in MANUAL_EVIDENCE
         assert "ISS" in MANUAL_EVIDENCE

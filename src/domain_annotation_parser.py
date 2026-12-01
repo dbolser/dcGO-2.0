@@ -21,12 +21,38 @@ Supra-domains (``supra_mode``):
 * ``bag`` (default) — a protein is a bag of *distinct* domain ids. Every
   unordered combination of 2..``max_supra_domain_length`` of them is a
   supra-domain, keyed canonically as the sorted ids joined by ``,``, regardless
-  of position or adjacency. Nested/overlapping entries and fingerprints split
-  across several rows therefore cannot produce ``IPRx,IPRx`` features, and
-  ``single_domains`` lists each id once (first occurrence by start).
+  of position or adjacency. An id repeated on a protein (a repeated domain, a
+  fingerprint split across several rows) therefore cannot produce an
+  ``IPRx,IPRx`` feature, and ``single_domains`` lists each id once (first
+  occurrence by start). Two *different* entries that describe one region (a
+  family entry over the whole protein and a domain entry inside it, a
+  homologous-superfamily entry for the same fold, a parent and its child) do
+  combine in this mode; ``supra_source`` is what keeps them apart.
 * ``contiguous`` — the historical behaviour: windows of 2..max consecutive
   rows in start order, keyed in N→C order. Windows containing a repeated id are
   dropped (that part is new); ``single_domains`` keeps every row.
+
+Which rows form supra-domains (``supra_source``), for ``domain_key="interpro"``:
+
+* ``pfam`` (default) — an InterPro entry takes part in a combination on a
+  protein only if a Pfam signature matches it there. This is InterPro's own
+  definition of a protein's domain architecture (its Pfam matches), and it
+  stops several labels for one region counting as a combination of domains.
+  The key is still the InterPro entry ids. The rows of other member databases
+  are left out before combinations (or, in ``contiguous`` mode, windows) are
+  formed. Single-domain features are not affected: every entry on a protein is
+  one, whatever signature matched it.
+* ``all`` — every entry takes part (the behaviour before the option existed).
+
+Under a signature key (``ssf``, ``pfam``) the rows are already those of one
+member database, one level of description, and all of them take part:
+``supra_source`` does not apply and is ``all`` whatever was asked
+(:func:`effective_supra_source`).
+
+Repeats of a part (:func:`repeated_supra_domains`) are a property of a protein
+universe, not of one protein, so they are not removed here: the architectures
+keep every combination, and whoever builds the tested feature map drops the
+repeats once its universe is fixed.
 
 Author: dcGO Pipeline
 """
@@ -36,7 +62,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from itertools import combinations
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Collection, Dict, List, Mapping, Optional, Sequence, Set
 
 from loguru import logger
 
@@ -63,6 +89,32 @@ DOMAIN_KEYS = ("interpro", *sorted(SIGNATURE_PREFIXES))
 
 # How a protein's domains are combined into supra-domains; see module docstring.
 SUPRA_MODES = ("bag", "contiguous")
+
+# Which InterPro entries of a protein may take part in a supra-domain: those a
+# Pfam signature matches there, or all of them; see module docstring.
+SUPRA_SOURCES = ("pfam", "all")
+
+# What the tested feature map does with a combination carried by exactly the
+# proteins of one of its own parts; see repeated_supra_domains.
+SUPRA_DUPLICATES = ("drop", "keep")
+
+
+def effective_supra_source(domain_key: str, supra_source: str) -> str:
+    """The source rule in force for a run keyed by ``domain_key``.
+
+    ``pfam`` restricts combinations to the InterPro entries a Pfam signature
+    matches, so it only means something when domains are InterPro entries.
+    Under a signature key (``ssf``, ``pfam``) every row is already a match of
+    that one member database and all of them take part: the answer is ``all``
+    whatever was asked. Run manifests record this value, and tools that
+    rebuild a run's architectures compare against it.
+    """
+    if supra_source not in SUPRA_SOURCES:
+        raise ValueError(
+            f"Unknown supra_source {supra_source!r}; expected one of "
+            + ", ".join(SUPRA_SOURCES)
+        )
+    return supra_source if domain_key == "interpro" else "all"
 
 
 def superfamily_sunid(signature_id: str) -> Optional[int]:
@@ -129,6 +181,7 @@ class DomainAnnotationParser:
         species_filter: Optional[Set[str]] = None,
         domain_key: str = "interpro",
         supra_mode: str = "bag",
+        supra_source: str = "pfam",
     ):
         """
         Initialize the domain annotation parser.
@@ -146,6 +199,12 @@ class DomainAnnotationParser:
             supra_mode: ``bag`` (default: unordered combinations of distinct
                         ids, canonically sorted) or ``contiguous`` (positional
                         windows). See ``SUPRA_MODES`` and the module docstring.
+            supra_source: ``pfam`` (default: under ``domain_key="interpro"``
+                        only the entries a Pfam signature matches on the
+                        protein form combinations) or ``all`` (every entry).
+                        Single-domain features are the same either way. Does
+                        not apply under a signature key; ``self.supra_source``
+                        holds the rule in force (``effective_supra_source``).
         """
         if domain_key not in DOMAIN_KEYS:
             raise ValueError(
@@ -164,6 +223,7 @@ class DomainAnnotationParser:
         self.domain_key = domain_key
         self.signature_prefix = SIGNATURE_PREFIXES.get(domain_key)
         self.supra_mode = supra_mode
+        self.supra_source = effective_supra_source(domain_key, supra_source)
 
         # Storage for parsed annotations
         self.protein_domains: Dict[str, List[DomainAnnotation]] = defaultdict(list)
@@ -176,6 +236,14 @@ class DomainAnnotationParser:
         logger.info("DomainAnnotationParser initialized:")
         logger.info(f"  Domain key: {domain_key}")
         logger.info(f"  Supra-domain mode: {supra_mode}")
+        logger.info(
+            "  Supra-domain source: "
+            + (
+                "Pfam-matched entries only"
+                if self.supra_source == "pfam"
+                else f"every {domain_key} match"
+            )
+        )
         logger.info(f"  Max supra-domain length: {max_supra_domain_length}")
         logger.info(f"  Min domain length: {min_domain_length}")
         if species_filter:
@@ -357,7 +425,9 @@ class DomainAnnotationParser:
             sorted_annotations = sorted(annotations, key=lambda x: x.start)
 
             single_domains = self._single_domains(sorted_annotations)
-            supra_domains = self._generate_supra_domains(single_domains)
+            supra_domains = self._generate_supra_domains(
+                self._supra_source_ids(sorted_annotations, single_domains)
+            )
 
             # Create architecture
             architecture = ProteinDomainArchitecture(
@@ -375,6 +445,25 @@ class DomainAnnotationParser:
         )
         logger.info(f"Generated {len(architectures):,} domain architectures")
         logger.info(f"  Total supra-domains: {total_supra_domains:,}")
+        # A file whose signature column holds no Pfam accession gives no
+        # supra-domain at all under the Pfam source rule. Said here, where the
+        # cause is known, so an empty combination family is not left to be
+        # noticed downstream.
+        if (
+            self.supra_source == "pfam"
+            and architectures
+            and not any(
+                self.combination_rows(annotations)
+                for annotations in self.protein_domains.values()
+            )
+        ):
+            logger.warning(
+                "No row is matched by a Pfam signature (accession starting "
+                f"{SIGNATURE_PREFIXES['pfam']!r}), so no supra-domain is "
+                "formed: supra_source='pfam' combines Pfam-matched entries "
+                "only. Use supra_source='all' (--supra-source all) to combine "
+                "every entry."
+            )
 
         return architectures
 
@@ -389,6 +478,34 @@ class DomainAnnotationParser:
         if self.supra_mode == "bag":
             return list(dict.fromkeys(ids))
         return ids
+
+    def combination_rows(
+        self, annotations: Sequence[DomainAnnotation]
+    ) -> List[DomainAnnotation]:
+        """The rows of one protein that supra-domains are formed from.
+
+        Every row under ``supra_source="all"`` (always the case for a
+        signature key); only the Pfam-matched rows under ``pfam``. Order is
+        kept. For tools that need a combination's matched regions, so they
+        look at the rows the combination was built from.
+        """
+        if self.supra_source == "all":
+            return list(annotations)
+        pfam = SIGNATURE_PREFIXES["pfam"]
+        return [ann for ann in annotations if ann.signature_id.startswith(pfam)]
+
+    def _supra_source_ids(
+        self, sorted_annotations: List[DomainAnnotation], single_domains: List[str]
+    ) -> List[str]:
+        """Domain ids supra-domains are formed from, as this mode sees them.
+
+        ``single_domains`` itself when every row takes part; otherwise the
+        same list computed over :meth:`combination_rows` alone, so in
+        ``contiguous`` mode the windows run over the kept rows only.
+        """
+        if self.supra_source == "all":
+            return single_domains
+        return self._single_domains(self.combination_rows(sorted_annotations))
 
     def _generate_supra_domains(self, domain_ids: List[str]) -> List[str]:
         """
@@ -438,10 +555,11 @@ class DomainAnnotationParser:
         protein_domain_map = {}
 
         for protein_id, annotations in self.protein_domains.items():
-            single_domains = self._single_domains(
-                sorted(annotations, key=lambda x: x.start)
+            sorted_annotations = sorted(annotations, key=lambda x: x.start)
+            single_domains = self._single_domains(sorted_annotations)
+            supra_domains = self._generate_supra_domains(
+                self._supra_source_ids(sorted_annotations, single_domains)
             )
-            supra_domains = self._generate_supra_domains(single_domains)
             protein_domain_map[protein_id] = single_domains + supra_domains
 
         return protein_domain_map
@@ -477,6 +595,67 @@ class DomainAnnotationParser:
         logger.info(
             "The pipeline will automatically intersect domain and GO annotations"
         )
+
+
+def repeated_supra_domains(
+    architectures: Mapping[str, ProteinDomainArchitecture],
+    universe: Collection[str],
+) -> Set[str]:
+    """Supra-domains carried by exactly the proteins of one of their own parts.
+
+    Such a combination has the same 2x2 table as that part for every term, so
+    testing it adds a second name for a result and nothing else. The parts of
+    a combination are:
+
+    * each constituent id taken as a single-domain feature: the ``universe``
+      proteins with that id in ``single_domains``, whichever rows put it there
+      (so under ``supra_source="pfam"`` an entry counts on every protein that
+      carries it, not only where Pfam matches it);
+    * each proper sub-combination of two or more of its ids, spelled in the
+      combination's own order, taken as a supra-domain feature: the
+      ``universe`` proteins with it in ``supra_domains``. For a triple these
+      are its sub-pairs. A sub-combination no protein carries as a feature
+      (possible in ``contiguous`` mode) is not a part.
+
+    Carriers are counted over ``universe`` only, which is why this is applied
+    by whoever builds the tested feature map, after its protein universe is
+    fixed, and not by the parser: the same combination can repeat a part in
+    one universe and not in another, and the architectures must keep every
+    combination (the surprise score needs the carriers of a dropped
+    sub-pair).
+
+    Every combination is compared against the whole family as generated, in
+    one pass: a triple is compared with its sub-pairs whether or not those are
+    themselves repeats. The outcome would be the same if repeated sub-pairs
+    were removed first, because a sub-pair that repeats a part repeats a part
+    of the triple.
+
+    Returns the set of repeated supra-domain keys; remove them from the
+    feature map to get the family that is tested.
+    """
+    proteins = sorted(p for p in universe if p in architectures)
+    single_carriers: Dict[str, List[int]] = defaultdict(list)
+    supra_carriers: Dict[str, List[int]] = defaultdict(list)
+    # Proteins are visited in index order and each feature is added once per
+    # protein, so every carrier list is sorted and two features have the same
+    # carriers exactly when their lists are equal.
+    for index, protein in enumerate(proteins):
+        arch = architectures[protein]
+        for domain in dict.fromkeys(arch.single_domains):
+            single_carriers[domain].append(index)
+        for feature in dict.fromkeys(arch.supra_domains):
+            supra_carriers[feature].append(index)
+
+    repeats: Set[str] = set()
+    for feature, carriers in supra_carriers.items():
+        parts = feature.split(",")
+        if any(single_carriers.get(part) == carriers for part in parts) or any(
+            supra_carriers.get(",".join(sub)) == carriers
+            for size in range(2, len(parts))
+            for sub in combinations(parts, size)
+        ):
+            repeats.add(feature)
+    return repeats
 
 
 def parse_human_domains(

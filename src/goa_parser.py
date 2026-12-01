@@ -11,6 +11,8 @@ Evidence Code Categories:
 - Curator statements: IC
 - No biological data: ND (root-only placeholders; only in 'all')
 - Electronic annotation (automated): IEA
+- High-throughput: HTP, HDA, HMP, HGI, HEP (in none of the sets below, so
+  only 'all', which does not filter, keeps them)
 
 Author: dcGO Pipeline
 """
@@ -276,10 +278,18 @@ def parse_goa(
 
     Args:
         gaf_path: Path to a ``goa_<species>.gaf.gz`` file
-        evidence_filter: Evidence filter preset:
-            'all' - All evidence codes (including IEA and ND)
-            'manual' - Exclude electronic (IEA) and no-data (ND) annotations
-            'experimental' - Only experimental evidence
+        evidence_filter: Evidence filter preset. 'manual' and 'experimental'
+            are allow-lists, so a code they do not name is dropped:
+            'all' - No filtering: every evidence code, IEA, ND and the
+                high-throughput codes included
+            'manual' - Keeps EXP, IDA, IPI, IMP, IGI, IEP (experimental);
+                ISS, ISO, ISA, ISM, IGC, IBA, IBD, IKR, IRD, RCA
+                (computational analysis); TAS, NAS (author statements) and
+                IC (curator). Drops IEA (electronic), ND (no data) and the
+                high-throughput codes HTP, HDA, HMP, HGI, HEP
+            'experimental' - Keeps EXP, IDA, IPI, IMP, IGI, IEP only (the
+                high-throughput experimental codes are dropped here too)
+            An unrecognised preset name is treated as 'manual'.
         aspects: GO aspects to include (default: all)
 
     Returns:

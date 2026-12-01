@@ -35,6 +35,14 @@ Regeneration::
         --t0-gaf data/raw/goa_archive/goa_human.gaf.205.gz \\
         --t1-gaf data/raw/goa_annotations/goa_human.gaf.gz \\
         --run-dir results/ablation-replacedby/ipr_manual
+
+``--score`` is the transfer score the committed cell's rungs were scored on,
+as in ``ablation.py``: ``q`` (``-log10(q)``) or ``h`` (the h-score). The
+default here is ``q``, not ``ablation.py``'s ``h``: this tool measures the
+pre-2026-10-15 conventions on a cell scored under them, and every such cell
+— the default ``--committed-dir`` among them — was scored on ``-log10(q)``.
+A ``--score`` that is not the one the committed table was written under is
+refused before anything is scored (``ablation.score_choice_problem``).
 """
 
 from __future__ import annotations
@@ -69,6 +77,9 @@ ASPECTS = ("BP", "MF", "CC")
 TH_STEP = 0.001
 #: the committed paired metric -> its alternative-convention counterpart
 ALTERNATIVES = {"f_max": "f_max_cafa_floor", "auprc": "auprc_no_anchor"}
+#: ``--score`` default: the score of the cells committed under the
+#: conventions this tool measures (see the module docstring)
+DEFAULT_SCORE = abl.SENSITIVITY_SCORE
 
 
 # --------------------------------------------------------------------------- #
@@ -288,6 +299,14 @@ def main() -> int:  # pragma: no cover - I/O wiring
     )
     parser.add_argument("--domain-key", choices=["interpro", "ssf"], default="interpro")
     parser.add_argument(
+        "--supra-source",
+        choices=list(abl.SUPRA_SOURCES),
+        default=abl.SUPRA_SOURCE,
+        help="Which InterPro entries formed the rungs' supra-domains, as in "
+        "ablation.py: 'pfam' (default), only entries a Pfam signature matches "
+        "on the protein, or 'all', as in runs made before the option existed",
+    )
+    parser.add_argument(
         "--evidence-filter", choices=["all", "manual", "experimental"], default="manual"
     )
     parser.add_argument(
@@ -297,6 +316,15 @@ def main() -> int:  # pragma: no cover - I/O wiring
         help="Directory holding the cell's committed ablation_metrics.tsv and "
         "ablation_paired_bootstrap.tsv",
     )
+    parser.add_argument(
+        "--score",
+        choices=sorted(abl.TRANSFER_SCORES),
+        default=DEFAULT_SCORE,
+        help="Transfer score the rungs of the committed cell were scored on: "
+        "q, -log10(q) — the score of every cell committed under the "
+        "pre-2026-10-15 conventions this tool measures (default) — or h, the "
+        "h-score",
+    )
     parser.add_argument("--output-dir", type=Path, default=_HERE)
     parser.add_argument("--n-bootstrap", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=0)
@@ -305,10 +333,23 @@ def main() -> int:  # pragma: no cover - I/O wiring
     args = parser.parse_args()
     ic_floors = [0.0, 2.0, 4.0]
 
+    committed_metrics = args.committed_dir / "ablation_metrics.tsv"
+    committed = pd.read_csv(committed_metrics, sep="\t")
+    wrong_score = abl.score_choice_problem(
+        committed["method"], args.score, committed_metrics
+    )
+    if wrong_score:
+        logger.error(wrong_score)
+        return 1
+
     problems = abl.run_setting_mismatches(
         args.run_dir,
         abl.LADDER,
-        {"domain_key": args.domain_key, "evidence_filter": args.evidence_filter},
+        {
+            "domain_key": args.domain_key,
+            "evidence_filter": args.evidence_filter,
+            "supra_source": args.supra_source,
+        },
     )
     if problems:
         for problem in problems:
@@ -322,9 +363,15 @@ def main() -> int:  # pragma: no cover - I/O wiring
         args.go_ontology,
         args.domain_key,
         args.evidence_filter,
+        supra_source=args.supra_source,
     )
-    methods, _, _ = abl.build_methods(args.run_dir, inputs, "pscore", args.domain_key)
-    committed = pd.read_csv(args.committed_dir / "ablation_metrics.tsv", sep="\t")
+    try:
+        methods, _, _ = abl.build_methods(
+            args.run_dir, inputs, "pscore", args.domain_key, score=args.score
+        )
+    except (FileNotFoundError, ValueError) as problem:
+        logger.error(str(problem))
+        return 1
     pairs = pd.read_csv(args.committed_dir / "ablation_paired_bootstrap.tsv", sep="\t")
     committed_pairs: dict[tuple[str, float], list[dict]] = {}
     for row in pairs.to_dict("records"):

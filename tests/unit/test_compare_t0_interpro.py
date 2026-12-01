@@ -101,3 +101,26 @@ def test_bootstrap_replicates_use_the_observed_conventions(monkeypatch):
     idx = __import__("numpy").arange(panel.n_proteins)
     legacy = rs.panel_metrics(panel, idx, min_tau=0.0, anchor_origin=True)
     assert evaluate(panel, idx) == legacy
+
+
+def _committed_methods(table):
+    """The ``method`` column of a committed ablation_metrics.tsv."""
+    with open(table) as handle:
+        header = handle.readline().rstrip("\n").split("\t")
+        return {
+            line.rstrip("\n").split("\t")[header.index("method")] for line in handle
+        }
+
+
+@pytest.mark.parametrize("arm", sorted(ct.ARMS))
+def test_the_default_score_is_the_one_each_committed_arm_was_scored_on(arm):
+    """Every arm must reproduce its committed table before the arms are
+    compared; with another score the methods read here hold other numbers."""
+    _, _, committed_dir = ct.ARMS[arm]
+    table = committed_dir / "ablation_metrics.tsv"
+    committed = _committed_methods(table)
+    assert ct.abl.table_score(committed) == ct.DEFAULT_SCORE
+    assert ct.abl.score_choice_problem(committed, ct.DEFAULT_SCORE, table) is None
+    assert set(ct.METHODS) <= committed
+    wrong = ct.abl.score_choice_problem(committed, "h", table)
+    assert wrong is not None and wrong.endswith("pass --score q")

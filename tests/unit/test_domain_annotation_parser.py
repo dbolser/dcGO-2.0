@@ -10,10 +10,14 @@ from pathlib import Path
 
 from src.domain_annotation_parser import (
     DOMAIN_KEYS,
+    SUPRA_DUPLICATES,
     SUPRA_MODES,
+    SUPRA_SOURCES,
     DomainAnnotation,
     ProteinDomainArchitecture,
     DomainAnnotationParser,
+    effective_supra_source,
+    repeated_supra_domains,
     superfamily_sunid,
 )
 
@@ -117,6 +121,7 @@ class TestDomainAnnotationParser:
         assert parser.min_domain_length == 10
         assert parser.species_filter is None
         assert parser.supra_mode == "bag"
+        assert parser.supra_source == "pfam"
 
     def test_parser_custom_parameters(self):
         """Test parser with custom parameters."""
@@ -617,7 +622,8 @@ class TestSupraMode:
     def test_contiguous_keeps_positional_windows_but_drops_repeats(
         self, repeated_rows_file
     ):
-        parser = DomainAnnotationParser(supra_mode="contiguous")
+        # Every row takes part: the fixture's second IPR_A row is a PRINTS one.
+        parser = DomainAnnotationParser(supra_mode="contiguous", supra_source="all")
         arch = parser.parse_protein2ipr_file(repeated_rows_file)["PROT1"]
         # Positional list keeps every row, as before.
         assert arch.single_domains == ["IPR_B", "IPR_A", "IPR_A", "IPR_C", "IPR_B"]
@@ -636,6 +642,435 @@ class TestSupraMode:
             assert parser.get_protein_domain_map()["PROT1"] == (
                 archs["PROT1"].all_domains
             )
+
+
+def _write_rows(tmp_path, rows, name="rows.dat.gz"):
+    file_path = tmp_path / name
+    with gzip.open(file_path, "wt") as f:
+        f.write("\n".join(rows))
+    return file_path
+
+
+class TestSupraSource:
+    """``supra_source``: which rows form combinations. Single domains never change."""
+
+    @pytest.fixture
+    def nested_file(self, tmp_path):
+        """One region under several labels, and Pfam matches that come and go.
+
+        P1  IPR_FAM (PANTHER, whole protein) · IPR_DOM (Pfam + ProSite profile,
+            one region) · IPR_FOLD (SUPERFAMILY, same region) · IPR_SH3 (Pfam)
+        P2  IPR_DOM matched by the ProSite profile only · IPR_SH3 (Pfam) ·
+            IPR_KIN (Pfam)
+        P3  no Pfam match at all: IPR_FAM (PANTHER) · IPR_FOLD (SUPERFAMILY)
+        """
+        return _write_rows(
+            tmp_path,
+            [
+                "P1\tIPR_FAM\tFamily\tPTHR10001\t1\t600",
+                "P1\tIPR_DOM\tDomain\tPS50001\t95\t260",
+                "P1\tIPR_DOM\tDomain\tPF00001\t100\t250",
+                "P1\tIPR_FOLD\tFold\tSSF50001\t90\t255",
+                "P1\tIPR_SH3\tSH3\tPF00018\t400\t450",
+                "P2\tIPR_DOM\tDomain\tPS50001\t95\t260",
+                "P2\tIPR_SH3\tSH3\tPF00018\t400\t450",
+                "P2\tIPR_KIN\tKinase\tPF00069\t500\t700",
+                "P3\tIPR_FAM\tFamily\tPTHR10001\t1\t600",
+                "P3\tIPR_FOLD\tFold\tSSF50001\t90\t255",
+            ],
+        )
+
+    def test_sources_are_validated_and_the_default_is_pfam(self):
+        assert SUPRA_SOURCES == ("pfam", "all")
+        assert SUPRA_DUPLICATES == ("drop", "keep")
+        assert DomainAnnotationParser().supra_source == "pfam"
+        assert DomainAnnotationParser(supra_source="all").supra_source == "all"
+        with pytest.raises(ValueError, match="Unknown supra_source"):
+            DomainAnnotationParser(supra_source="smart")
+
+    def test_an_entry_combines_only_where_pfam_matches_it(self, nested_file):
+        archs = DomainAnnotationParser().parse_protein2ipr_file(nested_file)
+        # P1: IPR_DOM has a Pfam row (and a profile row); the family and
+        # superfamily entries over the same region have none.
+        assert archs["P1"].supra_domains == ["IPR_DOM,IPR_SH3"]
+        # P2: the same entry, matched by the profile alone, takes no part.
+        assert archs["P2"].supra_domains == ["IPR_KIN,IPR_SH3"]
+
+    def test_a_protein_without_a_pfam_match_has_no_combination(self, nested_file):
+        archs = DomainAnnotationParser().parse_protein2ipr_file(nested_file)
+        assert archs["P3"].supra_domains == []
+        assert archs["P3"].single_domains == ["IPR_FAM", "IPR_FOLD"]
+
+    def test_single_domains_and_rows_are_the_same_under_either_source(
+        self, nested_file
+    ):
+        pfam = DomainAnnotationParser().parse_protein2ipr_file(nested_file)
+        every = DomainAnnotationParser(supra_source="all").parse_protein2ipr_file(
+            nested_file
+        )
+        assert set(pfam) == set(every) == {"P1", "P2", "P3"}
+        for protein in pfam:
+            assert pfam[protein].single_domains == every[protein].single_domains
+            assert pfam[protein].domain_annotations == (
+                every[protein].domain_annotations
+            )
+        assert pfam["P1"].single_domains == [
+            "IPR_FAM",
+            "IPR_FOLD",
+            "IPR_DOM",
+            "IPR_SH3",
+        ]
+
+    def test_all_combines_every_entry(self, nested_file):
+        archs = DomainAnnotationParser(supra_source="all").parse_protein2ipr_file(
+            nested_file
+        )
+        # C(4, 2) + C(4, 3) labels for what is two regions.
+        assert len(archs["P1"].supra_domains) == 10
+        assert "IPR_DOM,IPR_FOLD" in archs["P1"].supra_domains
+        assert archs["P2"].supra_domains == [
+            "IPR_DOM,IPR_KIN",
+            "IPR_DOM,IPR_SH3",
+            "IPR_KIN,IPR_SH3",
+            "IPR_DOM,IPR_KIN,IPR_SH3",
+        ]
+        assert archs["P3"].supra_domains == ["IPR_FAM,IPR_FOLD"]
+
+    def test_contiguous_windows_run_over_the_pfam_rows_only(self, tmp_path):
+        """The other rows leave before the windows are formed, so two Pfam
+        matches with a non-Pfam row between them are neighbours."""
+        file_path = _write_rows(
+            tmp_path,
+            [
+                "P1\tIPR_A\tA\tPF00001\t10\t100",
+                "P1\tIPR_X\tX\tSM00001\t150\t250",
+                "P1\tIPR_B\tB\tPF00002\t300\t400",
+                "P1\tIPR_Y\tY\tG3DSA:1.10.10.10\t420\t480",
+                "P1\tIPR_C\tC\tPF00003\t500\t600",
+            ],
+        )
+        pfam = DomainAnnotationParser(supra_mode="contiguous").parse_protein2ipr_file(
+            file_path
+        )["P1"]
+        assert pfam.single_domains == ["IPR_A", "IPR_X", "IPR_B", "IPR_Y", "IPR_C"]
+        assert pfam.supra_domains == [
+            "IPR_A,IPR_B",
+            "IPR_B,IPR_C",
+            "IPR_A,IPR_B,IPR_C",
+        ]
+        every = DomainAnnotationParser(
+            supra_mode="contiguous", supra_source="all"
+        ).parse_protein2ipr_file(file_path)["P1"]
+        assert every.single_domains == pfam.single_domains
+        assert every.supra_domains[:4] == [
+            "IPR_A,IPR_X",
+            "IPR_X,IPR_B",
+            "IPR_B,IPR_Y",
+            "IPR_Y,IPR_C",
+        ]
+        assert "IPR_A,IPR_B" not in every.supra_domains
+
+    def test_contiguous_pfam_windows_still_drop_repeated_ids(self, tmp_path):
+        file_path = _write_rows(
+            tmp_path,
+            [
+                "P1\tIPR_A\tA\tPF00001\t10\t100",
+                "P1\tIPR_A\tA\tPF00001\t110\t200",
+                "P1\tIPR_A\tA\tPS50001\t5\t205",
+                "P1\tIPR_B\tB\tPF00002\t300\t400",
+            ],
+        )
+        arch = DomainAnnotationParser(supra_mode="contiguous").parse_protein2ipr_file(
+            file_path
+        )["P1"]
+        assert arch.single_domains == ["IPR_A", "IPR_A", "IPR_A", "IPR_B"]
+        assert arch.supra_domains == ["IPR_A,IPR_B"]
+
+    @pytest.mark.parametrize("mode", SUPRA_MODES)
+    @pytest.mark.parametrize("source", SUPRA_SOURCES)
+    def test_protein_domain_map_matches_architectures(self, nested_file, mode, source):
+        parser = DomainAnnotationParser(supra_mode=mode, supra_source=source)
+        archs = parser.parse_protein2ipr_file(nested_file)
+        mapping = parser.get_protein_domain_map()
+        for protein, arch in archs.items():
+            assert mapping[protein] == arch.all_domains
+
+    def test_combination_rows_are_the_rows_combinations_come_from(self, nested_file):
+        pfam = DomainAnnotationParser()
+        rows = pfam.parse_protein2ipr_file(nested_file)["P1"].domain_annotations
+        assert [a.signature_id for a in pfam.combination_rows(rows)] == [
+            "PF00001",
+            "PF00018",
+        ]
+        every = DomainAnnotationParser(supra_source="all")
+        assert every.combination_rows(rows) == rows
+
+    @pytest.mark.parametrize("mode", SUPRA_MODES)
+    @pytest.mark.parametrize("asked", SUPRA_SOURCES)
+    def test_the_rule_does_not_apply_under_the_ssf_key(self, tmp_path, mode, asked):
+        """SUPERFAMILY rows are one member database, one structural level:
+        all of them combine, and asking for ``pfam`` must not empty the
+        combinations (no SUPERFAMILY row is a Pfam row)."""
+        file_path = _write_rows(
+            tmp_path,
+            [
+                "P1\tIPR_A\tA\tSSF50001\t10\t100",
+                "P1\tIPR_A\tA\tPF00001\t12\t98",
+                "P1\tIPR_B\tB\tSSF50002\t200\t300",
+            ],
+        )
+        parser = DomainAnnotationParser(
+            domain_key="ssf", supra_mode=mode, supra_source=asked
+        )
+        assert parser.supra_source == "all"
+        arch = parser.parse_protein2ipr_file(file_path)["P1"]
+        assert arch.single_domains == ["SSF50001", "SSF50002"]
+        assert arch.supra_domains == ["SSF50001,SSF50002"]
+        assert parser.combination_rows(arch.domain_annotations) == (
+            arch.domain_annotations
+        )
+
+    @pytest.mark.parametrize("mode", SUPRA_MODES)
+    @pytest.mark.parametrize("asked", SUPRA_SOURCES)
+    def test_the_rule_changes_nothing_under_the_pfam_key(self, tmp_path, mode, asked):
+        """Every row is already a Pfam row."""
+        file_path = _write_rows(
+            tmp_path,
+            [
+                "P1\tIPR_A\tA\tPF00001\t10\t100",
+                "P1\tIPR_A\tA\tSSF50001\t12\t98",
+                "P1\tIPR_B\tB\tPF00002\t200\t300",
+            ],
+        )
+        parser = DomainAnnotationParser(
+            domain_key="pfam", supra_mode=mode, supra_source=asked
+        )
+        assert parser.supra_source == "all"
+        arch = parser.parse_protein2ipr_file(file_path)["P1"]
+        assert arch.single_domains == ["PF00001", "PF00002"]
+        assert arch.supra_domains == ["PF00001,PF00002"]
+
+    def test_the_source_in_force_by_domain_key(self):
+        assert effective_supra_source("interpro", "pfam") == "pfam"
+        assert effective_supra_source("interpro", "all") == "all"
+        for key in ("ssf", "pfam"):
+            for asked in SUPRA_SOURCES:
+                assert effective_supra_source(key, asked) == "all"
+        with pytest.raises(ValueError, match="Unknown supra_source"):
+            effective_supra_source("ssf", "smart")
+
+    def test_other_member_databases_starting_with_p_are_not_pfam(self, tmp_path):
+        file_path = _write_rows(
+            tmp_path,
+            [
+                "P1\tIPR_A\tA\tPIRSF000001\t10\t100",
+                "P1\tIPR_B\tB\tPR00001\t150\t250",
+                "P1\tIPR_C\tC\tPS50001\t300\t400",
+                "P1\tIPR_D\tD\tPTHR10001\t1\t600",
+            ],
+        )
+        arch = DomainAnnotationParser().parse_protein2ipr_file(file_path)["P1"]
+        assert len(arch.single_domains) == 4
+        assert arch.supra_domains == []
+
+    def test_a_file_without_any_pfam_row_is_warned_about(self, tmp_path, nested_file):
+        """The Pfam rule then forms no combination at all; the parser says
+        why instead of leaving an empty family to be found downstream."""
+        from loguru import logger
+
+        no_pfam = _write_rows(
+            tmp_path,
+            [
+                "P1\tIPR_A\tA\tSM00001\t10\t100",
+                "P1\tIPR_B\tB\tSSF50001\t150\t250",
+            ],
+            name="no_pfam.dat.gz",
+        )
+        messages: list[str] = []
+        sink = logger.add(
+            lambda m: messages.append(m.record["message"]), level="WARNING"
+        )
+        try:
+            DomainAnnotationParser().parse_protein2ipr_file(no_pfam)
+            assert len(messages) == 1
+            assert "No row is matched by a Pfam signature" in messages[0]
+            assert "--supra-source all" in messages[0]
+            # Not when every entry combines, under a signature key (the rule
+            # does not apply), or when some protein has a Pfam match.
+            del messages[:]
+            DomainAnnotationParser(supra_source="all").parse_protein2ipr_file(no_pfam)
+            DomainAnnotationParser(domain_key="ssf").parse_protein2ipr_file(no_pfam)
+            DomainAnnotationParser().parse_protein2ipr_file(nested_file)
+            assert messages == []
+        finally:
+            logger.remove(sink)
+
+
+def _architectures(features):
+    """``{protein: (singles, supras)}`` as bare architectures (no rows)."""
+    return {
+        protein: ProteinDomainArchitecture(
+            protein_id=protein,
+            single_domains=list(singles),
+            supra_domains=list(supras),
+            domain_annotations=[],
+        )
+        for protein, (singles, supras) in features.items()
+    }
+
+
+class TestRepeatedSupraDomains:
+    """A combination carried by exactly the proteins of one of its own parts."""
+
+    def test_a_pair_carried_like_one_of_its_domains_is_a_repeat(self):
+        # A is only ever seen with B; B is also seen alone.
+        archs = _architectures(
+            {
+                "P1": (["A", "B"], ["A,B"]),
+                "P2": (["A", "B"], ["A,B"]),
+                "P3": (["B"], []),
+            }
+        )
+        assert repeated_supra_domains(archs, set(archs)) == {"A,B"}
+
+    def test_a_pair_carried_by_fewer_proteins_than_either_domain_is_kept(self):
+        archs = _architectures(
+            {
+                "P1": (["A", "B"], ["A,B"]),
+                "P2": (["A"], []),
+                "P3": (["B"], []),
+            }
+        )
+        assert repeated_supra_domains(archs, set(archs)) == set()
+
+    def test_a_triple_carried_like_one_of_its_sub_pairs_is_a_repeat(self):
+        # A,B is on P1-P3 and A, B alone elsewhere, so the pairs are kept;
+        # C only ever joins A,B on P1 and P2, as does every pair with C.
+        triple = ["A,B", "A,C", "B,C", "A,B,C"]
+        archs = _architectures(
+            {
+                "P1": (["A", "B", "C"], triple),
+                "P2": (["A", "B", "C"], triple),
+                "P3": (["A", "B"], ["A,B"]),
+                "P4": (["A"], []),
+                "P5": (["B"], []),
+                "P6": (["C"], []),
+            }
+        )
+        # A,C and B,C have their own protein set (P1, P2); the triple has
+        # theirs, so it is the repeat. A,B (P1-P3) is nobody's repeat.
+        assert repeated_supra_domains(archs, set(archs)) == {"A,B,C"}
+
+    def test_a_triple_is_compared_with_sub_pairs_that_are_themselves_repeats(self):
+        """One pass over the family as generated: A,B repeats A (A is on P1
+        and P2 only), and the triple is still compared with A,B. It repeats A
+        as well, which is why removing A,B first would change nothing. B,C is
+        on fewer proteins than B or C and is kept."""
+        triple = ["A,B", "A,C", "B,C", "A,B,C"]
+        archs = _architectures(
+            {
+                "P1": (["A", "B", "C"], triple),
+                "P2": (["A", "B", "C"], triple),
+                "P3": (["B"], []),
+                "P4": (["C"], []),
+            }
+        )
+        assert repeated_supra_domains(archs, set(archs)) == {"A,B", "A,C", "A,B,C"}
+
+    def test_a_combination_equal_to_an_unrelated_one_is_kept(self):
+        """Only its own parts count: A,B and C,D sit on the same proteins,
+        and neither is a part of the other."""
+        both = ["A,B", "A,C", "A,D", "B,C", "B,D", "C,D"]
+        archs = _architectures(
+            {
+                "P1": (["A", "B", "C", "D"], both),
+                "P2": (["A", "B", "C", "D"], both),
+                "P3": (["A"], []),
+                "P4": (["B"], []),
+                "P5": (["C"], []),
+                "P6": (["D"], []),
+            }
+        )
+        assert repeated_supra_domains(archs, set(archs)) == set()
+
+    def test_what_is_a_repeat_depends_on_the_universe(self):
+        archs = _architectures(
+            {
+                "P1": (["A", "B"], ["A,B"]),
+                "P2": (["A", "B"], ["A,B"]),
+                "P3": (["A"], []),
+                "P4": (["B"], []),
+            }
+        )
+        assert repeated_supra_domains(archs, set(archs)) == set()
+        # Without P3, every protein with A has B.
+        assert repeated_supra_domains(archs, {"P1", "P2", "P4"}) == {"A,B"}
+        # A combination no universe protein carries is not reported at all.
+        assert repeated_supra_domains(archs, {"P3", "P4"}) == set()
+        # Proteins the architectures do not know are ignored.
+        assert repeated_supra_domains(archs, {"P1", "P2", "P4", "P9"}) == {"A,B"}
+
+    def test_a_single_domain_counts_wherever_it_is_carried(self, tmp_path):
+        """The part is the single-domain feature as tested: every protein with
+        the entry, also those where no Pfam signature matches it. IPR_A is on
+        P1-P3 but combines (Pfam-matched) on P1 and P2 only; IPR_B is on P4
+        too. The pair has neither part's proteins."""
+        file_path = _write_rows(
+            tmp_path,
+            [
+                "P1\tIPR_A\tA\tPF00001\t10\t100",
+                "P1\tIPR_B\tB\tPF00002\t200\t300",
+                "P2\tIPR_A\tA\tPF00001\t10\t100",
+                "P2\tIPR_B\tB\tPF00002\t200\t300",
+                "P3\tIPR_A\tA\tSM00001\t10\t100",
+                "P3\tIPR_B\tB\tPF00002\t200\t300",
+                "P4\tIPR_B\tB\tPF00002\t200\t300",
+            ],
+        )
+        pfam = DomainAnnotationParser().parse_protein2ipr_file(file_path)
+        assert repeated_supra_domains(pfam, set(pfam)) == set()
+        # With every entry combining, the pair is on P1-P3: exactly IPR_A's.
+        every = DomainAnnotationParser(supra_source="all").parse_protein2ipr_file(
+            file_path
+        )
+        assert repeated_supra_domains(every, set(every)) == {"IPR_A,IPR_B"}
+
+    def test_contiguous_keys_and_repeated_rows(self, tmp_path):
+        """Keys in N→C order, single_domains with one id per row: carriers
+        are still counted once per protein."""
+        file_path = _write_rows(
+            tmp_path,
+            [
+                "P1\tIPR_B\tB\tPF00002\t10\t100",
+                "P1\tIPR_A\tA\tPF00001\t200\t300",
+                "P1\tIPR_A\tA\tPF00001\t310\t400",
+                "P1\tIPR_C\tC\tPF00003\t500\t600",
+                "P2\tIPR_B\tB\tPF00002\t10\t100",
+                "P2\tIPR_C\tC\tPF00003\t500\t600",
+            ],
+        )
+        archs = DomainAnnotationParser(supra_mode="contiguous").parse_protein2ipr_file(
+            file_path
+        )
+        assert archs["P1"].supra_domains == ["IPR_B,IPR_A", "IPR_A,IPR_C"]
+        assert archs["P2"].supra_domains == ["IPR_B,IPR_C"]
+        # IPR_A is on P1 only, as are both of its windows.
+        assert repeated_supra_domains(archs, set(archs)) == {
+            "IPR_B,IPR_A",
+            "IPR_A,IPR_C",
+        }
+
+    def test_the_architectures_keep_the_repeats(self):
+        """Nothing is removed from the architectures: the surprise score
+        reads the carriers of a repeated sub-pair from them."""
+        archs = _architectures(
+            {"P1": (["A", "B"], ["A,B"]), "P2": (["B"], [])},
+        )
+        assert repeated_supra_domains(archs, set(archs)) == {"A,B"}
+        assert archs["P1"].supra_domains == ["A,B"]
+
+    def test_an_empty_universe_has_no_repeats(self):
+        assert repeated_supra_domains({}, set()) == set()
 
 
 class TestPfamDomainKey:

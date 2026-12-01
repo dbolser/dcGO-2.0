@@ -11,6 +11,25 @@ output directory: input/output SHA-256 hashes and release headers, the Git
 revision, the uv.lock hash, the command line and every effective threshold. See
 REPRODUCIBILITY.md.
 
+Every run has a configuration name, shown in the run log and recorded in the
+manifest (analysis.configuration). It depends only on the three hierarchy
+stages:
+    overall-test   none of them (the run with no flags): the overall Fisher
+                   test alone, with no input propagation, no relative test and
+                   no output propagation
+    paper-model    all three (--paper-model): the Fang & Gough 2013 model
+    custom         any other mix
+--min-ic is a reporting floor and is not part of any name.
+
+Supra-domains (domain combinations) are formed, under the default --domain-key
+interpro, only from the InterPro entries a Pfam signature matches on the
+protein: InterPro's own definition of a domain architecture, which keeps
+several labels for one region from counting as a combination
+(--supra-source). A combination carried by exactly the proteins of one of its
+own parts is not tested (--supra-duplicates). Single-entry tests are affected
+by neither. Both settings and the resulting counts are in the manifest
+(analysis.thresholds, summary).
+
 Usage:
     uv run python run_dcgo_human.py [OPTIONS]
 
@@ -41,12 +60,28 @@ Options:
     --supra-mode STR         How supra-domains are formed: 'bag' (default; unordered
                              combinations of a protein's distinct domains, sorted
                              key) or 'contiguous' (positional windows, N→C key)
+    --supra-source STR       Which InterPro entries form combinations: 'pfam' (default;
+                             only entries a Pfam signature matches on the protein,
+                             InterPro's own definition of a domain architecture) or
+                             'all' (every entry). Single-entry tests are not affected.
+                             Does not apply under --domain-key ssf or pfam
+    --supra-duplicates STR   'drop' (default) leaves out a combination carried by
+                             exactly the proteins of one of its own parts; 'keep'
+                             tests it as well
     --evidence-filter STR    Evidence code filter: 'all', 'manual', 'experimental' (default: manual)
     --fdr-threshold FLOAT    FDR significance threshold (default: 0.01)
+    --min-support INT        Drop associations with fewer than N supporting proteins, after FDR (default: 0, no filter)
+    --min-ic FLOAT           Drop associations whose term's information content is below
+                             this floor, after FDR (default: 0, no floor)
     --num-cores INT          Accepted for compatibility; the Fisher stage is in-process Cython (default: 8)
     --output-dir PATH        Output directory for results (default: results/)
     --batch-size INT         Batch size for Fisher tests (default: 50000)
     --permute-annotations N  Calibration control: shuffle protein↔term-set assignment (null run)
+    --paper-model            The paper-model configuration: turns on --propagate-annotations,
+                             --enable-relative-inference and --enable-true-path
+                             (any ontology with a hierarchy)
+    --propagate-annotations  True Path Rule on the *input* protein→term map, before any test is built
+                             (any ontology with a hierarchy)
     --enable-true-path       True Path propagation *only* (GO via OBO DAG, EC via numbering, reactome/keyword via hierarchy files)
     --enable-relative-inference
                              Relative inference: combine with a parental-background p-value before FDR (any ontology with a hierarchy)
@@ -94,8 +129,9 @@ Examples:
     # Run with relative inference (paper Step 2's parental-background test)
     uv run python run_dcgo_human.py --enable-relative-inference
 
-    # Both inferences plus propagation: the paper's full method
-    uv run python run_dcgo_human.py --enable-relative-inference --enable-true-path
+    # The paper-model configuration: input propagation, relative inference
+    # and output propagation
+    uv run python run_dcgo_human.py --paper-model
 
     # Key domains by SCOP superfamily instead of InterPro entry, to compare
     # against the published dcGO (VALIDATION_PLAN §3)
@@ -121,8 +157,12 @@ from loguru import logger
 from src.annotation_source import restrict_to_universe
 from src.domain_annotation_parser import (
     DOMAIN_KEYS,
+    SUPRA_DUPLICATES,
     SUPRA_MODES,
+    SUPRA_SOURCES,
     DomainAnnotationParser,
+    effective_supra_source,
+    repeated_supra_domains,
 )
 from src.hierarchy import (
     PROPAGATION_RELATIONS,
@@ -149,8 +189,21 @@ from src.release_pins import (
     WORMBASE_ANATOMY_FILENAME,
     WORMBASE_PHENOTYPE_FILENAME,
 )
-from src.run_manifest import RunManifest, describe_file, manifest_filename
-from src.runner import RunRequest, resolve_inputs
+from src.run_manifest import (
+    H_SCORE_HYPERGEOMETRIC_Z,
+    RunManifest,
+    describe_file,
+    manifest_filename,
+)
+from src.runner import (
+    CONFIGURATION_DESCRIPTIONS,
+    CUSTOM,
+    OVERALL_TEST,
+    PAPER_MODEL,
+    PAPER_MODEL_FLAGS,
+    RunRequest,
+    resolve_inputs,
+)
 from src.sparse_fisher import (
     DomainType,
     build_sparse_matrices,
@@ -172,6 +225,20 @@ MAX_SUPRA_DOMAIN_LENGTH = 3  # longest contiguous domain combination tested
 MIN_DOMAIN_LENGTH = 10  # residues; shorter InterPro matches are discarded
 FISHER_ALTERNATIVE = "greater"  # one-sided: enrichment only
 PARENTAL_MIN_BACKGROUND_SIZE = 3  # smallest usable parental background
+
+#: The named configurations, as ``--help`` states them. The names and what
+#: decides them live in ``src/runner.py`` (``configuration_name``).
+CONFIGURATION_HELP = f"""\
+Every run has a configuration name, shown in the run log and recorded in the
+run manifest (analysis.configuration). It depends only on the three hierarchy
+stages:
+  {OVERALL_TEST}  the run with no hierarchy flags (the default): the overall
+                Fisher test alone, with no input propagation, no relative
+                test and no output propagation
+  {PAPER_MODEL}   --paper-model: the Fang & Gough 2013 model, i.e. input
+                propagation, relative test and output propagation
+  {CUSTOM}        any other mix of the three
+--min-ic is a reporting floor and is not part of any name."""
 
 #: ``ontology_paths`` key → the ``config/settings.py`` data source it is
 #: downloaded from. Used only to *label* manifest inputs with where they came
@@ -274,10 +341,18 @@ def calculate_hypergeometric_score(a: int, b: int, c: int, d: int) -> float:
     sd(X)``, computed for the overall and the relative test, the smaller of
     the two being reported (see ``combined_hyper_score``). They introduced it
     precisely because p-value-derived scores saturate at the top of the
-    ranking. This used to return ``min(100, max(1, -10 log10 p))``, which did
-    exactly that — 37% of significant associations sat at 100.00 — so it is
-    now the z-score, unclipped and unrescaled. The old 1–100 presentation
-    scale is dropped; ``p_value`` is still exported for -log10(p) users.
+    ranking.
+
+    Scale: the score (the exported ``hyper_score`` column) is the raw,
+    unclipped z-score, as the 2013 methods paper defines it
+    (docs/1471-2105-14-S3-S9.pdf). The 2023 dcGO paper (docs/EMS185259.pdf,
+    p. 3, "The dcGO building method") describes its score as "rescaled into
+    the 1–100 range"; that is not done here, for two reasons. A bounded scale
+    is what saturated before: this function's earlier 1-100 score,
+    ``min(100, max(1, -10 log10 p))``, put 37% of significant associations at
+    exactly 100. And the 2013 paper's protein-level transfer (its Eq. 1) sums
+    h-scores, which needs an unbounded score.
+    ``p_value`` is exported alongside for -log10(p) users.
 
     With ``n = a+b+c+d``, ``k = a+c`` (domain carriers), ``m = a+b`` (term
     carriers) and ``x = a`` (both), ``X ~ Hypergeometric(n, k, m)``:
@@ -318,6 +393,48 @@ def calculate_hypergeometric_score(a: int, b: int, c: int, d: int) -> float:
     if var == 0:
         return 0.0
     return float((x - mean) / math.sqrt(var))
+
+
+def combined_hyper_score(
+    idx: int,
+    a: int,
+    b: int,
+    c: int,
+    d: int,
+    relative_tables: np.ndarray | None,
+) -> float:
+    """The paper's h-score: the *smaller* of the overall and relative scores.
+
+    "We also took the smaller of the overall and relative hypergeometric
+    scores ... to indicate the strength of associations, denoted as
+    h-score." The same conservative direction as taking the larger of the
+    two p-values — the weaker evidence governs.
+
+    Args:
+        idx: The pair's row in ``relative_tables``.
+        a, b, c, d: The pair's overall contingency cells, as in
+            :func:`calculate_hypergeometric_score`.
+        relative_tables: The ``(n_pairs, 2, 2)`` parental-background tables
+            from relative inference, or ``None`` when it is off.
+
+    Returns:
+        The overall score alone when relative inference is off, or when the
+        pair's relative table is all zeros (untested: the term has no parent,
+        or its parental background could not be tested); otherwise the
+        minimum of the overall and the relative score.
+    """
+    overall = calculate_hypergeometric_score(a, b, c, d)
+    if relative_tables is None:
+        return overall
+    table = relative_tables[idx]
+    if not table.any():
+        return overall
+    return min(
+        overall,
+        calculate_hypergeometric_score(
+            int(table[0, 0]), int(table[0, 1]), int(table[1, 0]), int(table[1, 1])
+        ),
+    )
 
 
 def odds_ratio_interval(a: int, b: int, c: int, d: int) -> tuple:
@@ -388,6 +505,18 @@ def validate_arguments(
             f"--species must be a bare name used in the input filenames, got "
             f"{args.species!r}"
         )
+    # --paper-model is checked before the stages it turns on, so the message
+    # names the option the user actually passed.
+    if getattr(args, "paper_model", False):
+        entry = get_ontology(args.ontology)
+        if not entry.supports_true_path:
+            parser.error(
+                f"--paper-model is not available for --ontology "
+                f"{args.ontology}: it has no term hierarchy, so there is "
+                "nothing to propagate and no parental background to test "
+                f"against. Run it without the flag (the {OVERALL_TEST} "
+                "configuration)."
+            )
     # Relative inference needs each term's *direct parents*. Every registry
     # ontology with a hierarchy now supplies them (`build_parents`); the flat
     # cross-reference layers have nothing to test against, so they are rejected
@@ -498,6 +627,18 @@ def start_run_manifest(
         parameters=vars(args),
         inputs=input_records,
         analysis={
+            # overall-test, paper-model or custom: a name for the mix of the
+            # three hierarchy stages recorded individually below
+            # (thresholds.input_annotations_propagated,
+            # ontology.relative_inference_enabled, ontology.true_path_enabled).
+            # A manifest written before the names existed has no such key.
+            "configuration": RunRequest.from_namespace(args).configuration,
+            # What the exported h-score columns hold (hyper_score,
+            # association_score): calculate_hypergeometric_score's z-score.
+            # Evaluators that sum h-scores read this instead of guessing the
+            # scale from the numbers; a manifest written before the key
+            # existed leaves them to the guess.
+            "h_score": H_SCORE_HYPERGEOMETRIC_Z,
             "ontology": {
                 "key": ontology_entry.key,
                 "label": ontology_label,
@@ -557,6 +698,14 @@ def start_run_manifest(
                 "min_domain_length": MIN_DOMAIN_LENGTH,
                 "max_supra_domain_length": MAX_SUPRA_DOMAIN_LENGTH,
                 "supra_mode": args.supra_mode,
+                # Which entries form combinations, as in force: under a
+                # signature key every match takes part and this is "all"
+                # (effective_supra_source). And whether a combination carried
+                # by exactly the proteins of one of its parts is left out of
+                # the tested family. A manifest written before the two options
+                # existed has neither key; that run was "all" and "keep".
+                "supra_source": args.supra_source,
+                "supra_duplicates": args.supra_duplicates,
                 "enable_supra_domains": bool(args.enable_supra_domains),
                 "parental_background_min_size": PARENTAL_MIN_BACKGROUND_SIZE,
                 # The relative p-value is combined with the overall one before
@@ -576,9 +725,13 @@ def start_run_manifest(
 def build_argument_parser() -> argparse.ArgumentParser:
     """Build the legacy command-line contract without executing the pipeline."""
     parser = argparse.ArgumentParser(
-        description="dcGO Pipeline - Protein Domain/Ontology Association Analysis",
-        # Raw epilog so the ontology table below keeps its line breaks; argument
-        # help strings are still wrapped normally.
+        description=(
+            "dcGO Pipeline - Protein Domain/Ontology Association Analysis\n\n"
+            + CONFIGURATION_HELP
+        ),
+        # Raw description and epilog so the configuration and ontology tables
+        # keep their line breaks; argument help strings are still wrapped
+        # normally.
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="ontologies available to --ontology:\n" + describe_ontologies(),
     )
@@ -600,6 +753,37 @@ def build_argument_parser() -> argparse.ArgumentParser:
         "(default) takes every unordered combination of its distinct domain "
         "ids, keyed as the sorted ids; 'contiguous' takes positional windows "
         "of consecutive rows (the historical behaviour), keyed N→C.",
+    )
+    parser.add_argument(
+        "--supra-source",
+        default="pfam",
+        choices=list(SUPRA_SOURCES),
+        help="Which InterPro entries form supra-domains under --domain-key "
+        "interpro: 'pfam' (default) lets an entry take part in a combination "
+        "on a protein only if a Pfam signature matches it there. This is "
+        "InterPro's own definition of a domain architecture (the protein's "
+        "Pfam matches) and keeps several labels for one region from counting "
+        "as a domain combination; the combination is still keyed by InterPro "
+        "entry ids. 'all' lets every entry take part (the behaviour before "
+        "the option existed). Single-entry tests are not affected: every "
+        "entry on a protein is tested, whatever signature matched it. Under "
+        "--supra-mode contiguous the other rows are left out before the "
+        "windows are formed. Does not apply under --domain-key ssf or pfam: "
+        "those rows are already one member database, all of them take part, "
+        "and the run is recorded as 'all'.",
+    )
+    parser.add_argument(
+        "--supra-duplicates",
+        default="drop",
+        choices=list(SUPRA_DUPLICATES),
+        help="'drop' (default) leaves out of the tested features a "
+        "supra-domain carried by exactly the same proteins as one of its own "
+        "parts — one of its domains tested alone or, for a triple, one of "
+        "its sub-pairs. It has that part's 2x2 table for every term, so "
+        "nothing is lost, and the supra-domain FDR family is sized by the "
+        "combinations left. Decided on the proteins the run tests, under "
+        "every --domain-key. 'keep' tests them as well (the behaviour before "
+        "the option existed).",
     )
     parser.add_argument(
         "--evidence-filter",
@@ -725,6 +909,19 @@ def build_argument_parser() -> argparse.ArgumentParser:
         help="Path to the UniProt Swiss-Prot flat file, used when --ontology "
         "reactome/keyword/disease/xref "
         "(default: data/raw/uniprot_sprot_dat/uniprot_sprot.dat.gz)",
+    )
+    parser.add_argument(
+        "--paper-model",
+        action="store_true",
+        help=f"Run the {PAPER_MODEL} configuration (the Fang & Gough 2013 "
+        f"model): the same as passing {', '.join(PAPER_MODEL_FLAGS[:-1])} and "
+        f"{PAPER_MODEL_FLAGS[-1]} together. Needs a term hierarchy. Repeating "
+        "any of those three alongside it is allowed and changes nothing. It "
+        "selects those three stages and nothing else: --fdr-threshold keeps "
+        "its default of 0.01 (the paper used 0.001 on an all-species "
+        "universe), and --min-ic, --domain-key and --species are unchanged. "
+        f"Without it, and without any of the three, the run is the "
+        f"{OVERALL_TEST} configuration: the overall Fisher test alone",
     )
     parser.add_argument(
         "--enable-true-path",
@@ -1007,12 +1204,39 @@ def build_argument_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def apply_paper_model(args: argparse.Namespace) -> None:
+    """Expand ``--paper-model`` into the three stage options it stands for.
+
+    Done on the namespace, so everything downstream — the stages, the run
+    manifest's parameters, the configuration name — reads the effective
+    options and never has to ask how they were spelled on the command line.
+    """
+    if args.paper_model:
+        args.propagate_annotations = True
+        args.enable_relative_inference = True
+        args.enable_true_path = True
+
+
+def apply_supra_source(args: argparse.Namespace) -> None:
+    """Replace ``--supra-source`` by the rule in force for the domain key.
+
+    The option restricts combinations to Pfam-matched InterPro entries; under
+    a signature key (``--domain-key ssf`` or ``pfam``) there is nothing to
+    restrict and the run is an ``all`` run. Done on the namespace, like
+    :func:`apply_paper_model`, so the parser, the run log and the manifest's
+    parameters all state what the run did.
+    """
+    args.supra_source = effective_supra_source(args.domain_key, args.supra_source)
+
+
 def parse_arguments(
     argv: list[str] | None = None,
 ) -> tuple[argparse.Namespace, argparse.ArgumentParser]:
     """Parse and validate *argv*, returning the values and their parser."""
     parser = build_argument_parser()
     args = parser.parse_args(argv)
+    apply_paper_model(args)
+    apply_supra_source(args)
     validate_arguments(args, parser)
     return args, parser
 
@@ -1035,12 +1259,50 @@ def main(argv: list[str] | None = None) -> int:
     logger.info(f"dcGO PIPELINE - {args.species.upper()} PROTEIN ANALYSIS")
     logger.info("=" * 70)
     logger.info("Configuration:")
+    logger.info(
+        f"  Name: {request.configuration} "
+        f"({CONFIGURATION_DESCRIPTIONS[request.configuration]})"
+    )
     logger.info(f"  Species: {args.species}")
     logger.info(f"  Ontology: {ontology_label.upper()}")
     logger.info(f"  Domain key: {args.domain_key}")
     logger.info(f"  Supra-domain mode: {args.supra_mode}")
+    if args.domain_key == "interpro":
+        source_note = (
+            "combinations from Pfam-matched entries only"
+            if args.supra_source == "pfam"
+            else "combinations from every entry"
+        )
+    else:
+        source_note = (
+            f"does not apply under --domain-key {args.domain_key}: "
+            "every match takes part"
+        )
+    logger.info(
+        f"  Supra-domain source (--supra-source): {args.supra_source} ({source_note})"
+    )
+    logger.info(
+        f"  Supra-domains repeating a part (--supra-duplicates): "
+        f"{args.supra_duplicates}"
+    )
     logger.info(f"  Evidence filter: {args.evidence_filter}")
     logger.info(f"  FDR threshold: {args.fdr_threshold}")
+    logger.info(
+        "  Input propagation (--propagate-annotations): "
+        f"{'ON' if args.propagate_annotations else 'OFF'}"
+    )
+    logger.info(
+        "  Relative inference (--enable-relative-inference): "
+        f"{'ON' if args.enable_relative_inference else 'OFF'}"
+    )
+    logger.info(
+        "  Output propagation (--enable-true-path): "
+        f"{'ON' if args.enable_true_path else 'OFF'}"
+    )
+    logger.info(
+        "  IC reporting floor (--min-ic): "
+        f"{f'{args.min_ic:g}' if args.min_ic > 0 else 'none'}"
+    )
     # Not "CPU cores: N". The Fisher stage is compiled Cython (fisher.pvalue_npy)
     # and runs in-process; --num-cores has no effect on it. Advertising a core
     # count the run does not use is the kind of overstatement the review flagged.
@@ -1123,6 +1385,7 @@ def main(argv: list[str] | None = None) -> int:
         min_domain_length=MIN_DOMAIN_LENGTH,
         domain_key=args.domain_key,
         supra_mode=args.supra_mode,
+        supra_source=args.supra_source,
     )
     domain_architectures = parser_obj.parse_protein2ipr_file(interpro_file)
 
@@ -1328,10 +1591,21 @@ def main(argv: list[str] | None = None) -> int:
         f"  Term information content: {len(term_ic):,} terms ({ic_source} frequencies)"
     )
 
+    # Supra-domains carried by exactly the proteins of one of their own parts
+    # are left out of the feature map (--supra-duplicates drop). Decided here,
+    # now that the universe is fixed, and before anything is counted: the
+    # supra-domain BH family below is sized by the combinations that remain.
+    repeated_supra: set[str] = set()
+    if args.enable_supra_domains and args.supra_duplicates == "drop":
+        repeated_supra = repeated_supra_domains(
+            domain_architectures, proteins_with_both
+        )
+
     # Build protein-domain map (using lists for compatibility with ontology processor)
     # CRITICAL: Include both single domains AND supra-domains as per dcGO methodology
     protein_domain_map = {}
     all_domains = set()
+    single_features: set[str] = set()
     single_domain_count = 0
     supra_domain_count = 0
 
@@ -1341,21 +1615,45 @@ def main(argv: list[str] | None = None) -> int:
         # Always include single domains
         domains = list(arch.single_domains)
         single_domain_count += len(domains)
+        single_features.update(domains)
 
         # Include supra-domains if enabled (default: True)
         if args.enable_supra_domains:
-            domains.extend(arch.supra_domains)
-            supra_domain_count += len(arch.supra_domains)
+            supra_domains = (
+                [f for f in arch.supra_domains if f not in repeated_supra]
+                if repeated_supra
+                else arch.supra_domains
+            )
+            domains.extend(supra_domains)
+            supra_domain_count += len(supra_domains)
 
         if domains:
             protein_domain_map[protein_id] = domains
             all_domains.update(domains)
+
+    # Distinct combinations: as the architectures give them for this universe
+    # (after --supra-source), the repeats removed from those, and what is left
+    # to test. Recorded in the manifest summary.
+    supra_tested = len(all_domains) - len(single_features)
+    supra_counts = {
+        "supra_domains_generated": supra_tested + len(repeated_supra),
+        "supra_domains_dropped_as_repeats": len(repeated_supra),
+        "supra_domains_tested": supra_tested,
+    }
 
     logger.info(f"  Single domains: {single_domain_count:,} annotations")
     if args.enable_supra_domains:
         logger.info(f"  Supra-domains: {supra_domain_count:,} annotations")
         logger.info(
             f"  Total domain features: {single_domain_count + supra_domain_count:,}"
+        )
+        logger.info(
+            f"  Distinct supra-domains: {supra_counts['supra_domains_generated']:,} "
+            f"generated (--supra-source {args.supra_source}), "
+            f"{supra_counts['supra_domains_dropped_as_repeats']:,} dropped as "
+            f"repeats of one of their parts (--supra-duplicates "
+            f"{args.supra_duplicates}), "
+            f"{supra_counts['supra_domains_tested']:,} tested"
         )
 
     # Get all GO terms
@@ -1558,29 +1856,6 @@ def main(argv: list[str] | None = None) -> int:
             f"✓ Relative inference completed in {time.time() - start_time:.2f}s"
         )
 
-    def combined_hyper_score(idx: int, a: int, b: int, c: int, d: int) -> float:
-        """The paper's h-score: the *smaller* of the overall and relative scores.
-
-        "We also took the smaller of the overall and relative hypergeometric
-        scores ... to indicate the strength of associations, denoted as
-        h-score." The same conservative direction as taking the larger of the
-        two p-values — the weaker evidence governs. With relative inference off,
-        or for a term with no parent to test against (an all-zero relative
-        table), the overall score stands alone.
-        """
-        overall = calculate_hypergeometric_score(a, b, c, d)
-        if relative_tables is None:
-            return overall
-        table = relative_tables[idx]
-        if not table.any():
-            return overall
-        return min(
-            overall,
-            calculate_hypergeometric_score(
-                int(table[0, 0]), int(table[0, 1]), int(table[1, 0]), int(table[1, 1])
-            ),
-        )
-
     # Apply FDR correction
     logger.info("")
     logger.info("STAGE 5: FDR Correction")
@@ -1727,7 +2002,7 @@ def main(argv: list[str] | None = None) -> int:
                     go_term=go_list[go_idx],
                     p_value=float(pvalues[idx]),
                     q_value=float(adjusted_pvalues[idx]),
-                    hyper_score=combined_hyper_score(idx, a, b, c, d),
+                    hyper_score=combined_hyper_score(idx, a, b, c, d, relative_tables),
                     a=a,
                     b=b,
                     c=c,
@@ -1858,7 +2133,7 @@ def main(argv: list[str] | None = None) -> int:
             table = tables[idx]
             a, b = int(table[0, 0]), int(table[0, 1])
             c, d = int(table[1, 0]), int(table[1, 1])
-            hyper_score = combined_hyper_score(idx, a, b, c, d)
+            hyper_score = combined_hyper_score(idx, a, b, c, d, relative_tables)
 
             # Get domain metadata
             meta = domain_metadata[domain_id]
@@ -1904,7 +2179,7 @@ def main(argv: list[str] | None = None) -> int:
             table = tables[idx]
             a, b = int(table[0, 0]), int(table[0, 1])
             c, d = int(table[1, 0]), int(table[1, 1])
-            hyper_score = combined_hyper_score(idx, a, b, c, d)
+            hyper_score = combined_hyper_score(idx, a, b, c, d, relative_tables)
 
             # Get domain metadata
             meta = domain_metadata[domain_id]
@@ -1937,7 +2212,11 @@ def main(argv: list[str] | None = None) -> int:
     # establish, namely the level at which the association is specific. Nothing
     # here feeds back into significance: this runs after Fisher, after BH, after
     # everything, so the closure cannot change which associations were inferred.
-    if propagated_annotations:
+    #
+    # Written whenever a hierarchy stage ran, with or without rows: a run that
+    # found nothing significant leaves a header-only table, not a missing file
+    # (or one left behind by an earlier run in the same directory).
+    if run_hierarchy_stage:
         annotations_file = (
             args.output_dir
             / f"domain_{key_prefix}{output_label}_annotations_propagated.tsv"
@@ -1992,7 +2271,7 @@ def main(argv: list[str] | None = None) -> int:
     # would otherwise have to trust the log for. Only a run that reaches here is
     # marked "completed" — one that fails or is killed leaves "running".
     output_files = [(output_file, "significant_associations"), (top_file, "top100")]
-    if propagated_annotations:
+    if run_hierarchy_stage:
         output_files.append((annotations_file, "propagated_annotations"))
     logger.info("Hashing outputs and finalizing the run manifest...")
     summary = {
@@ -2000,6 +2279,11 @@ def main(argv: list[str] | None = None) -> int:
         "proteins": len(proteins_with_both),
         "domains": len(domain_list),
         "terms": len(go_list),
+        # Distinct supra-domains among "domains": generated for this universe
+        # under the run's --supra-source, dropped as repeats of one of their
+        # parts (--supra-duplicates), and tested. All 0 when supra-domains
+        # are disabled.
+        **supra_counts,
         "tests": int(n_hypotheses),
         # Tables actually built and passed to Fisher. Everything else in the
         # hypothesis space has a=0 and therefore p=1 exactly under the
@@ -2029,7 +2313,7 @@ def main(argv: list[str] | None = None) -> int:
     logger.info("Output files:")
     logger.info(f"  {output_file}")
     logger.info(f"  {top_file}")
-    if propagated_annotations:
+    if run_hierarchy_stage:
         logger.info(f"  {annotations_file}")
     logger.info(f"  {manifest.path}")
 
