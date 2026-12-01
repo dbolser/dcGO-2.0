@@ -151,3 +151,41 @@ class TestSameResamples:
             np.testing.assert_array_equal(
                 got[f"{name}::auprc_no_anchor"], ref[f"{name}::auprc"]
             )
+
+
+def _committed_methods(table):
+    """The ``method`` column of a committed ablation_metrics.tsv."""
+    with open(table) as handle:
+        header = handle.readline().rstrip("\n").split("\t")
+        return {
+            line.rstrip("\n").split("\t")[header.index("method")] for line in handle
+        }
+
+
+class TestDefaultScore:
+    """The tool reproduces a committed cell before it measures anything, so
+    its default score must be the one its default cell was scored on."""
+
+    TABLE = cm._HERE / "ablation_metrics.tsv"
+
+    def test_the_default_is_the_score_of_the_default_committed_cell(self):
+        committed = _committed_methods(self.TABLE)
+        assert cm.abl.table_score(committed) == cm.DEFAULT_SCORE
+        assert (
+            cm.abl.score_choice_problem(committed, cm.DEFAULT_SCORE, self.TABLE) is None
+        )
+
+    def test_every_method_scored_by_default_has_a_committed_row(self):
+        # What _score_cell looks up per method: the h-score layout's
+        # <rung>__q names are not in a cell scored on -log10(q), and were a
+        # KeyError while the h-score was the only choice.
+        committed = _committed_methods(self.TABLE)
+        scored = {r.name for r in cm.abl.LADDER} | {"naive"}
+        assert cm.DEFAULT_SCORE == "q"  # so build_methods adds no __q variants
+        assert scored <= committed
+        assert not any(f"{name}__q" in committed for name in scored)
+
+    def test_the_other_score_is_refused_by_name(self):
+        committed = _committed_methods(self.TABLE)
+        problem = cm.abl.score_choice_problem(committed, "h", self.TABLE)
+        assert problem is not None and problem.endswith("pass --score q")

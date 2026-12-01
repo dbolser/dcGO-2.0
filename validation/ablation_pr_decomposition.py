@@ -24,7 +24,10 @@ match the committed ``ablation_metrics.tsv`` to within ``--tolerance`` in every
 cell, or nothing is written. ``--min-tau``/``--anchor-origin`` select the
 scoring convention; the defaults are ``resampling.panel_metrics``'s CAFA
 conventions (F_max at tau >= 0.001, no origin point in the AUPRC). Tables
-scored before 2026-10-15 need ``--min-tau 0 --anchor-origin``.
+scored before 2026-10-15 need ``--min-tau 0 --anchor-origin``. ``--score`` is
+the transfer score the committed table's rungs were scored on: ``h`` (the
+default, the h-score ``ablation.py`` transfers on) or ``q`` (``-log10(q)``,
+the primary score of tables committed before 2026-11-30).
 
 Regeneration command (rung outputs are the byte-identical re-runs of the §4
 factorial — one pipeline run per sub-directory of ``--run-dir``)::
@@ -190,6 +193,16 @@ def main() -> int:  # pragma: no cover - I/O wiring
         "--interpro", type=Path, default=Path("data/interim/protein2ipr_human.dat.gz")
     )
     parser.add_argument(
+        "--supra-source",
+        choices=list(abl.SUPRA_SOURCES),
+        default=abl.SUPRA_SOURCE,
+        help="Which InterPro entries formed the rungs' supra-domains "
+        "(run_dcgo_human.py --supra-source): 'pfam' (default), only entries a "
+        "Pfam signature matches on the protein, or 'all', as in runs made "
+        "before the option existed. The architectures are rebuilt here with "
+        "it, and rungs whose manifest records another value are refused",
+    )
+    parser.add_argument(
         "--go-ontology", type=Path, default=Path("data/raw/go_ontology/go-basic.obo")
     )
     parser.add_argument(
@@ -229,21 +242,48 @@ def main() -> int:  # pragma: no cover - I/O wiring
         default=1e-6,
         help="Sanity gate: max |recomputed - committed| f_max/auprc allowed",
     )
+    parser.add_argument(
+        "--score",
+        choices=sorted(abl.TRANSFER_SCORES),
+        default=abl.PRIMARY_SCORE,
+        help="Transfer score the rungs of --committed-metrics were scored on: "
+        "h, the h-score (default), or q, -log10(q) — the primary score of "
+        "tables committed before 2026-11-30",
+    )
     args = parser.parse_args()
     ic_floors = [0.0, 2.0, 4.0]
     if args.reference_rung not in {r.name for r in abl.LADDER}:
         parser.error(f"--reference-rung {args.reference_rung} is not a ladder rung")
 
-    for path in (
-        args.t0_gaf,
-        args.t1_gaf,
-        args.interpro,
-        args.go_ontology,
-        args.committed_metrics,
-    ):
+    # A table scored on the other transfer score cannot be reproduced: say so
+    # first, by option name, not as sanity-gate mismatches after the transfer.
+    if not args.committed_metrics.exists():
+        logger.error(f"Missing required input: {args.committed_metrics}")
+        return 1
+    committed = pd.read_csv(args.committed_metrics, sep="\t")
+    wrong_score = abl.score_choice_problem(
+        committed["method"], args.score, args.committed_metrics
+    )
+    if wrong_score:
+        logger.error(wrong_score)
+        return 1
+
+    for path in (args.t0_gaf, args.t1_gaf, args.interpro, args.go_ontology):
         if not path.exists():
             logger.error(f"Missing required input: {path}")
             return 1
+
+    # The architectures are rebuilt below, keyed by InterPro entry: the rungs
+    # must have formed their supra-domains the same way (as ablation.py checks).
+    setting_problems = abl.run_setting_mismatches(
+        args.run_dir,
+        abl.LADDER,
+        {"domain_key": "interpro", "supra_source": args.supra_source},
+    )
+    if setting_problems:
+        for problem in setting_problems:
+            logger.error(f"Settings mismatch — {problem}")
+        return 1
 
     # -------------------------------------------------- assembly (as ablation) --
     logger.info("Loading GO ontology...")
@@ -251,7 +291,10 @@ def main() -> int:  # pragma: no cover - I/O wiring
     get_ancestors = processor.get_ancestors
     term_aspect = tb.build_term_aspect(processor)
 
-    logger.info("Parsing t0 (training) GOA — all non-IEA evidence...")
+    logger.info(
+        "Parsing t0 (training) GOA — manual evidence (no IEA, ND or "
+        "high-throughput codes)..."
+    )
     t0_map = parse_goa(args.t0_gaf, evidence_filter="manual")
 
     logger.info("Parsing t1 (test) GOA — experimental evidence only...")
@@ -266,7 +309,12 @@ def main() -> int:  # pragma: no cover - I/O wiring
     )
 
     logger.info("Parsing domain architectures...")
-    dom_parser = DomainAnnotationParser(max_supra_domain_length=3, min_domain_length=10)
+    dom_parser = DomainAnnotationParser(
+        max_supra_domain_length=3,
+        min_domain_length=10,
+        supra_mode=abl.SUPRA_MODE,
+        supra_source=args.supra_source,
+    )
     architectures = dom_parser.parse_protein2ipr_file(args.interpro)
     protein_domains: dict[str, list[str]] = {}
     for protein, arch in architectures.items():
@@ -306,20 +354,21 @@ def main() -> int:  # pragma: no cover - I/O wiring
         if not path.exists():
             logger.error(f"[{rung.name}] missing predictions: {path}")
             return 1
-        scores_q = tb.remap_retired_scores(
-            tb.load_domain_go_scores(
-                path,
-                "q_value" if rung.kind == "propagated" else "adj_p_value",
-                neg_log10=True,
-            ),
-            processor.alt_id_map,
-            processor.replaced_by_map,
-            term_aspect,
+        try:
+            loaded = abl.load_rung_scores(path, rung, args.score)
+        except ValueError as problem:
+            logger.error(f"[{rung.name}] {problem}")
+            return 1
+        scores = tb.remap_retired_scores(
+            loaded, processor.alt_id_map, processor.replaced_by_map, term_aspect
         )
         methods[rung.name] = tb.transfer_predictions_pscore(
-            eval_domains, scores_q, get_ancestors
+            eval_domains, scores, get_ancestors
         )
-        logger.info(f"  [{rung.name}] {len(scores_q):,} domains scored")
+        logger.info(
+            f"  [{rung.name}] {len(scores):,} domains scored on "
+            f"{abl.TRANSFER_SCORES[args.score].name}"
+        )
     methods["naive"] = tb.naive_predictions(eval_proteins, term_freq)
 
     aspect_preds = {
@@ -331,7 +380,6 @@ def main() -> int:  # pragma: no cover - I/O wiring
     }
 
     # ------------------------------------------------- evaluate + decompose --
-    committed = pd.read_csv(args.committed_metrics, sep="\t")
     committed_lookup = {
         (r["aspect"], float(r["min_ic"]), r["method"]): r
         for _, r in committed.iterrows()

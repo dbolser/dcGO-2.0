@@ -17,7 +17,14 @@ import argparse
 import pytest
 
 from run_dcgo_human import build_argument_parser, parse_arguments, validate_arguments
-from src.runner import parse_run_request
+from src.runner import (
+    CONFIGURATION_DESCRIPTIONS,
+    CUSTOM,
+    OVERALL_TEST,
+    PAPER_MODEL,
+    configuration_name,
+    parse_run_request,
+)
 
 
 def _args(**overrides) -> argparse.Namespace:
@@ -218,3 +225,155 @@ class TestEngagesHierarchyPredicate:
             ["--min-ic", "1", "--go-ontology", "does-not-exist.obo"]
         )
         assert "go_obo" in " ".join(resolve_inputs(request).missing_inputs)
+
+
+STAGE_FLAGS = [
+    "--propagate-annotations",
+    "--enable-relative-inference",
+    "--enable-true-path",
+]
+
+
+class TestConfigurationName:
+    """Every run has one of three names, decided by the three stages alone."""
+
+    @pytest.mark.parametrize(
+        "propagate, relative, true_path, expected",
+        [
+            (False, False, False, OVERALL_TEST),
+            (True, True, True, PAPER_MODEL),
+            (True, False, False, CUSTOM),
+            (False, True, False, CUSTOM),
+            (False, False, True, CUSTOM),
+            (True, True, False, CUSTOM),
+            (True, False, True, CUSTOM),
+            # Relative inference plus output propagation is not the paper's
+            # model: its tests are built on the unpropagated input map.
+            (False, True, True, CUSTOM),
+        ],
+    )
+    def test_all_eight_stage_mixes(
+        self, propagate: bool, relative: bool, true_path: bool, expected: str
+    ) -> None:
+        assert (
+            configuration_name(
+                propagate_annotations=propagate,
+                enable_relative_inference=relative,
+                enable_true_path=true_path,
+            )
+            == expected
+        )
+
+    def test_the_names_are_spelled_as_documented(self) -> None:
+        assert (OVERALL_TEST, PAPER_MODEL, CUSTOM) == (
+            "overall-test",
+            "paper-model",
+            "custom",
+        )
+        assert set(CONFIGURATION_DESCRIPTIONS) == {OVERALL_TEST, PAPER_MODEL, CUSTOM}
+
+    def test_the_no_flag_run_is_overall_test(self) -> None:
+        assert parse_run_request([]).configuration == OVERALL_TEST
+
+    def test_the_three_explicit_flags_are_the_paper_model(self) -> None:
+        assert parse_run_request(STAGE_FLAGS).configuration == PAPER_MODEL
+
+    @pytest.mark.parametrize("flag", STAGE_FLAGS)
+    def test_one_stage_alone_is_custom(self, flag: str) -> None:
+        assert parse_run_request([flag]).configuration == CUSTOM
+
+    @pytest.mark.parametrize(
+        "argv",
+        [["--min-ic", "1"], ["--min-support", "3"], ["--disable-supra-domains"]],
+    )
+    def test_reporting_floors_and_other_options_do_not_change_the_name(
+        self, argv: list[str]
+    ) -> None:
+        assert parse_run_request(argv).configuration == OVERALL_TEST
+        assert parse_run_request(STAGE_FLAGS + argv).configuration == PAPER_MODEL
+
+
+class TestPaperModelFlag:
+    """`--paper-model` is one flag for the three stages, and nothing else."""
+
+    def test_it_defaults_off_and_the_default_run_is_unchanged(self) -> None:
+        args, _ = parse_arguments([])
+        assert args.paper_model is False
+        assert args.propagate_annotations is False
+        assert args.enable_relative_inference is False
+        assert args.enable_true_path is False
+
+    def test_it_turns_on_exactly_the_three_stages(self) -> None:
+        plain, _ = parse_arguments([])
+        args, _ = parse_arguments(["--paper-model"])
+        assert args.propagate_annotations is True
+        assert args.enable_relative_inference is True
+        assert args.enable_true_path is True
+        changed = {
+            key for key, value in vars(args).items() if vars(plain)[key] != value
+        }
+        assert changed == {
+            "paper_model",
+            "propagate_annotations",
+            "enable_relative_inference",
+            "enable_true_path",
+        }
+        # In particular the IC floor is separate: it is not part of the name.
+        assert args.min_ic == 0.0
+
+    def test_it_is_the_same_request_as_the_three_flags(self) -> None:
+        assert parse_run_request(["--paper-model"]) == parse_run_request(STAGE_FLAGS)
+        assert parse_run_request(["--paper-model"]).configuration == PAPER_MODEL
+
+    @pytest.mark.parametrize("flag", STAGE_FLAGS)
+    def test_repeating_a_stage_flag_alongside_it_is_allowed(self, flag: str) -> None:
+        """Redundant, not an error: no flag can turn a stage back off."""
+        assert parse_run_request(["--paper-model", flag]) == parse_run_request(
+            ["--paper-model"]
+        )
+
+    def test_it_requires_the_hierarchy_input(self) -> None:
+        from src.runner import resolve_inputs
+
+        request = parse_run_request(
+            ["--paper-model", "--go-ontology", "does-not-exist.obo"]
+        )
+        assert "go_obo" in " ".join(resolve_inputs(request).missing_inputs)
+
+    @pytest.mark.parametrize("ontology", ["go", "ec", "reactome", "doid"])
+    def test_hierarchical_ontologies_are_accepted(self, ontology: str) -> None:
+        assert (
+            parse_run_request(["--paper-model", "--ontology", ontology]).configuration
+            == PAPER_MODEL
+        )
+
+    @pytest.mark.parametrize("ontology", ["disease", "complex", "rhea"])
+    def test_a_flat_vocabulary_is_rejected_by_name(
+        self, ontology: str, capsys: pytest.CaptureFixture
+    ) -> None:
+        """Fails at parse time, and the message names the flag that was passed."""
+        with pytest.raises(SystemExit) as excinfo:
+            parse_arguments(["--paper-model", "--ontology", ontology])
+        assert excinfo.value.code == 2
+        message = capsys.readouterr().err
+        assert "--paper-model is not available" in message
+        assert f"--ontology {ontology}" in message
+
+    def test_help_names_both_configurations(self) -> None:
+        help_text = build_argument_parser().format_help()
+        assert "--paper-model" in help_text
+        assert OVERALL_TEST in help_text
+        assert PAPER_MODEL in help_text
+        assert "the overall" in help_text and "Fisher test alone" in help_text
+        # "baseline" means the CAFA naive predictor in this project's documents.
+        assert "baseline" not in help_text.lower()
+
+    def test_it_leaves_the_fdr_threshold_alone_and_its_help_says_so(self) -> None:
+        """The paper's stages, not the paper's threshold (0.001)."""
+        plain, _ = parse_arguments([])
+        args, parser = parse_arguments(["--paper-model"])
+        assert args.fdr_threshold == plain.fdr_threshold == 0.01
+        flag_help = next(
+            action.help for action in parser._actions if action.dest == "paper_model"
+        )
+        assert "--fdr-threshold keeps its default of 0.01" in flag_help

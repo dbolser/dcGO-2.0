@@ -7,10 +7,65 @@ compatibility entry point while orchestration stages move here incrementally.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from src.domain_annotation_parser import effective_supra_source
 from src.ontology_registry import OntologyEntry, get_ontology, missing_inputs
+from src.run_manifest import parameter_mismatches, same_command
+
+#: The named run configurations. A name is a function of the three hierarchy
+#: stages only: input propagation (``--propagate-annotations``), the relative
+#: test (``--enable-relative-inference``) and output propagation
+#: (``--enable-true-path``). ``--min-ic`` is a reporting floor and belongs to
+#: no name. "baseline" is deliberately not one of them: the validation documents
+#: use that word for the CAFA naive predictor.
+OVERALL_TEST = "overall-test"
+PAPER_MODEL = "paper-model"
+CUSTOM = "custom"
+
+#: What each configuration name means, in the words the help, the run log and
+#: the documents share.
+CONFIGURATION_DESCRIPTIONS = {
+    OVERALL_TEST: (
+        "the overall Fisher test alone: no input propagation, no relative "
+        "test, no output propagation"
+    ),
+    PAPER_MODEL: (
+        "the Fang & Gough 2013 model: input propagation, relative test and "
+        "output propagation"
+    ),
+    CUSTOM: (
+        "some, but not all, of input propagation, relative test and output propagation"
+    ),
+}
+
+#: The options ``--paper-model`` turns on, and that together define it.
+PAPER_MODEL_FLAGS = (
+    "--propagate-annotations",
+    "--enable-relative-inference",
+    "--enable-true-path",
+)
+
+
+def configuration_name(
+    *,
+    propagate_annotations: bool,
+    enable_relative_inference: bool,
+    enable_true_path: bool,
+) -> str:
+    """Name a run by which of the three hierarchy stages are on.
+
+    The single authority for the name: the help, the run log, the run manifest
+    and the production-matrix labels all call this.
+    """
+    stages = (propagate_annotations, enable_relative_inference, enable_true_path)
+    if all(stages):
+        return PAPER_MODEL
+    if not any(stages):
+        return OVERALL_TEST
+    return CUSTOM
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,6 +84,11 @@ class RunRequest:
     enable_relative_inference: bool
     propagate_annotations: bool
     enable_supra_domains: bool
+    #: ``--supra-mode``, ``--supra-source`` (the rule in force: ``all`` under a
+    #: signature key) and ``--supra-duplicates``.
+    supra_mode: str
+    supra_source: str
+    supra_duplicates: str
     xref_db: str | None
     #: ``--gaf`` / ``--interpro``; ``None`` means the species' default file.
     gaf: Path | None
@@ -87,6 +147,30 @@ class RunRequest:
             or self.min_ic > 0
         )
 
+    @property
+    def configuration(self) -> str:
+        """This run's configuration name — see :func:`configuration_name`."""
+        return configuration_name(
+            propagate_annotations=self.propagate_annotations,
+            enable_relative_inference=self.enable_relative_inference,
+            enable_true_path=self.enable_true_path,
+        )
+
+    @property
+    def supra_settings(self) -> dict[str, str]:
+        """How this run forms and selects supra-domains, by parameter name.
+
+        The three settings that decide which combinations exist as features.
+        A finished run is the run this request would make only if its manifest
+        records the same three (``src.run_manifest.parameter_mismatches``): a
+        default among them has changed without the command line changing.
+        """
+        return {
+            "supra_mode": self.supra_mode,
+            "supra_source": self.supra_source,
+            "supra_duplicates": self.supra_duplicates,
+        }
+
     @classmethod
     def from_namespace(cls, args: argparse.Namespace) -> "RunRequest":
         """Translate the compatibility parser's namespace into generic names."""
@@ -103,6 +187,12 @@ class RunRequest:
             enable_relative_inference=getattr(args, "enable_relative_inference", False),
             propagate_annotations=getattr(args, "propagate_annotations", False),
             enable_supra_domains=args.enable_supra_domains,
+            supra_mode=getattr(args, "supra_mode", "bag"),
+            supra_source=effective_supra_source(
+                getattr(args, "domain_key", "interpro"),
+                getattr(args, "supra_source", "pfam"),
+            ),
+            supra_duplicates=getattr(args, "supra_duplicates", "drop"),
             xref_db=getattr(args, "xref_db", None),
             gaf=getattr(args, "gaf", None),
             interpro=getattr(args, "interpro", None),
@@ -235,6 +325,29 @@ def parse_run_request(argv: list[str] | None = None) -> RunRequest:
 
     args, _parser = parse_arguments(argv)
     return RunRequest.from_namespace(args)
+
+
+def reuse_problems(manifest_path: Path, command: Sequence[str]) -> list[str]:
+    """Why the finished run a manifest records is not the run ``command`` makes.
+
+    For resumable drivers. ``command`` is the full pipeline command
+    (interpreter, script, arguments). The run can be reused — the list is
+    empty — only if both hold:
+
+    * its recorded command is this one (``same_command``);
+    * its supra-domain settings are the ones this command has today
+      (:attr:`RunRequest.supra_settings`). The command line alone cannot show
+      that: the defaults of ``--supra-source`` and ``--supra-duplicates``
+      differ from what runs did before the options existed, and a manifest
+      that records neither was made the old way
+      (``src.run_manifest.UNRECORDED_PARAMETERS``).
+    """
+    problems = []
+    if not same_command(manifest_path, command):
+        problems.append("it records another command")
+    settings = parse_run_request(list(command[2:])).supra_settings
+    problems += parameter_mismatches(manifest_path, settings, reader="this run")
+    return problems
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -52,6 +52,13 @@ _RELEASE_HEADER_FIELDS = frozenset(
 #: ``CC   Release of 10-Jun-2026``.
 _RELEASE_OF_PATTERN = re.compile(r"^Release of\s+(?P<release>.+?)\s*$")
 
+#: ``analysis.h_score`` of a run whose exported h-score (``hyper_score`` in the
+#: significant table, ``association_score`` in the propagated file) is the
+#: hypergeometric z-score. Runs made before the field existed do not record
+#: it; those made before 2026-10-15 wrote ``min(100, max(1, -10 log10 p))`` in
+#: the same columns, which a reader has to recognise from the data instead.
+H_SCORE_HYPERGEOMETRIC_Z = "hypergeometric_z"
+
 
 def manifest_filename(label: str) -> str:
     """Manifest file name for one ontology's run.
@@ -63,21 +70,45 @@ def manifest_filename(label: str) -> str:
     return f"run_manifest_{label}.json"
 
 
-def parameter_mismatches(manifest_path: Path, expected: Mapping[str, Any]) -> list[str]:
+#: What a run did about a setting its manifest does not record, for the
+#: settings whose option was added while the previous behaviour stayed
+#: reachable under another value. A manifest that predates ``--supra-mode``
+#: was made with positional windows; one that predates ``--supra-source`` and
+#: ``--supra-duplicates`` combined every entry and kept the combinations that
+#: repeat one of their parts. Reading "not recorded" as "not checked" would
+#: let such a run be rebuilt, or reused, under today's defaults.
+UNRECORDED_PARAMETERS: Mapping[str, Any] = {
+    "supra_mode": "contiguous",
+    "supra_source": "all",
+    "supra_duplicates": "keep",
+}
+
+
+def parameter_mismatches(
+    manifest_path: Path, expected: Mapping[str, Any], reader: str = "evaluator"
+) -> list[str]:
     """Run parameters a manifest records with another value than ``expected``.
 
     For tools that rebuild part of a run (the domain architectures, say) and
-    must use the run's settings to get the same feature keys. A parameter the
-    manifest does not record (an older run) is not checked. Returns one
-    ``"run key=..., evaluator ..."`` line per mismatch.
+    must use the run's settings to get the same feature keys, and for drivers
+    deciding whether a finished run is the one they would make. A parameter
+    the manifest does not record is read from :data:`UNRECORDED_PARAMETERS`
+    (what runs did before the option existed) and is otherwise not checked.
+    Returns one ``"run key=..., evaluator ..."`` line per mismatch, with
+    ``reader`` in place of ``evaluator`` when the caller is something else.
     """
     data = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
-    params = data.get("parameters", {})
-    return [
-        f"run {key}={params[key]}, evaluator {want}"
-        for key, want in expected.items()
-        if params.get(key) is not None and params[key] != want
-    ]
+    params = data.get("parameters") or {}
+    problems = []
+    for key, want in expected.items():
+        have = params.get(key)
+        note = ""
+        if have is None and key in UNRECORDED_PARAMETERS:
+            have = UNRECORDED_PARAMETERS[key]
+            note = " (not recorded: the run predates the option)"
+        if have is not None and have != want:
+            problems.append(f"run {key}={have}{note}, {reader} {want}")
+    return problems
 
 
 def same_command(
@@ -91,6 +122,12 @@ def same_command(
     interpreter (``[0]``) is not compared, nor the value of any
     ``ignore_flags`` option (settings that cannot change the output). A
     manifest without a recorded command never matches.
+
+    Only the recorded argument list is read, as it was spelled: fields added
+    to the manifest later never make an older run look stale, but a shorthand
+    and its expansion (``--paper-model`` and the three flags it turns on) are
+    different commands. A driver that wants its finished runs reused must go
+    on spelling the command the way it did.
     """
     data = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
     recorded = data.get("command")
@@ -111,6 +148,37 @@ def same_command(
         return kept
 
     return significant(recorded) == significant(command)
+
+
+def manifest_for_output(output: Path) -> dict[str, Any] | None:
+    """The manifest of the run that wrote ``output``, or ``None``.
+
+    A manifest beside a file is not necessarily that file's: runs for several
+    ontologies share a directory, a re-run in progress has already replaced
+    the manifest while the previous run's outputs are still on disk, and
+    result files get copied without it. So a manifest counts only if it is
+    ``completed`` and lists an output with this file's name and SHA-256 (the
+    recorded path is not compared: it is relative to wherever the run was
+    started, and directories move). The file is hashed only when a manifest
+    names it.
+    """
+    output = Path(output)
+    digest: str | None = None
+    for manifest_path in sorted(output.parent.glob(manifest_filename("*"))):
+        try:
+            data = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or data.get("status") != "completed":
+            continue
+        for record in data.get("outputs") or []:
+            if Path(str(record.get("path", ""))).name != output.name:
+                continue
+            if digest is None:
+                digest = sha256_file(output)
+            if record.get("sha256") == digest:
+                return data
+    return None
 
 
 def utc_now() -> str:

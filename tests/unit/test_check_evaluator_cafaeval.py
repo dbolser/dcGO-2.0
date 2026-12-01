@@ -177,21 +177,59 @@ class TestFloorTerms:
         assert "GO:unseen" not in ck.floor_terms({"GO:unseen"}, IC, 0.5)
 
 
+#: (min_tau, anchor_origin): the conventions a table scored before 2026-10-15
+#: needs, and the ones ablation.py scores under today.
+BEFORE_2026_10_15 = (0.0, True)
+TODAY = (rs.CAFA_MIN_TAU, False)
+SUMMARY_KEYS = (
+    "f_max",
+    "f_max_tau",
+    "coverage_at_fmax",
+    "s_min",
+    "s_min_tau",
+    "auprc",
+)
+
+
 class TestCurveSummary:
-    def test_reproduces_panel_metrics_on_our_curve(self):
+    @pytest.mark.parametrize("min_tau, anchor_origin", [BEFORE_2026_10_15, TODAY])
+    def test_reproduces_panel_metrics_on_our_curve(self, min_tau, anchor_origin):
         taus = tb._candidate_thresholds(PREDS)
         panel = rs.build_panel(PREDS, TRUTH, IC, taus)
-        ours = rs.panel_metrics(panel, min_tau=0.0, anchor_origin=True)
-        got = ck.curve_summary(ck.our_curve(PREDS, TRUTH, IC, taus))
-        for key in (
-            "f_max",
-            "f_max_tau",
-            "coverage_at_fmax",
-            "s_min",
-            "s_min_tau",
-            "auprc",
-        ):
+        ours = rs.panel_metrics(panel, min_tau=min_tau, anchor_origin=anchor_origin)
+        got = ck.curve_summary(
+            ck.our_curve(PREDS, TRUTH, IC, taus), min_tau, anchor_origin
+        )
+        for key in SUMMARY_KEYS:
             assert got[key] == pytest.approx(ours[key], abs=1e-15), key
+
+    def test_the_defaults_are_what_ablation_scores_under_today(self):
+        # ablation.py calls panel_metrics with its defaults, so a table it
+        # writes today is reproduced with no convention option given.
+        taus = tb._candidate_thresholds(PREDS)
+        panel = rs.build_panel(PREDS, TRUTH, IC, taus)
+        ours = rs.panel_metrics(panel)
+        got = ck.curve_summary(ck.our_curve(PREDS, TRUTH, IC, taus))
+        for key in SUMMARY_KEYS:
+            assert got[key] == pytest.approx(ours[key], abs=1e-15), key
+        assert ck.Job.__dataclass_fields__["min_tau"].default == TODAY[0]
+        assert ck.Job.__dataclass_fields__["anchor_origin"].default is TODAY[1]
+
+    def test_the_two_conventions_give_different_numbers_here(self):
+        # Otherwise the tests above could not tell the conventions apart:
+        # this fixture's first best F is at tau 0, and its top cutoff is a hit.
+        curve = ck.our_curve(PREDS, TRUTH, IC, tb._candidate_thresholds(PREDS))
+        old, new = ck.curve_summary(curve, *BEFORE_2026_10_15), ck.curve_summary(curve)
+        assert old["f_max_tau"] == 0.0 and new["f_max_tau"] > 0.0
+        assert old["auprc"] > new["auprc"]
+        assert old["s_min"] == new["s_min"]  # S_min reads the whole sweep
+
+    def test_no_reachable_threshold_is_no_f_max_but_still_an_s_min(self):
+        curve = ck.our_curve(PREDS, TRUTH, IC, [0.0, 0.0005])
+        summary = ck.curve_summary(curve)
+        assert (summary["f_max"], summary["f_max_tau"]) == (0.0, 0.0)
+        assert summary["coverage_at_fmax"] == 0.0
+        assert summary["s_min"] == ck.curve_summary(curve, 0.0, True)["s_min"]
 
     def test_curves_on_different_thresholds_are_refused(self):
         a = ck.our_curve(PREDS, TRUTH, IC, [0.5])
@@ -313,6 +351,25 @@ class TestAgainstCafaeval:
                 "auprc",
             ):
                 assert row[f"{key}_cafaeval"] == pytest.approx(ours[key], abs=1e-12)
+
+    def test_the_conventions_do_not_move_what_is_read_off_cafaevals_curve(
+        self, job, monkeypatch
+    ):
+        """cafaeval's reported curve starts at the grid step (>= min_tau) and
+        has no zero-coverage row, so the cross-check of a pre-2026-10-15
+        table reports the same cafaeval numbers as before the options."""
+        import dataclasses
+
+        today = ck._score_cell(("m", 0.0)) + ck._score_cell(("m", 2.0))
+        min_tau, anchor_origin = BEFORE_2026_10_15
+        monkeypatch.setattr(
+            ck,
+            "_JOB",
+            dataclasses.replace(job, min_tau=min_tau, anchor_origin=anchor_origin),
+        )
+        before = ck._score_cell(("m", 0.0)) + ck._score_cell(("m", 2.0))
+        assert before == today
+        assert all(f"{key}_cafaeval" in row for row in today for key in SUMMARY_KEYS)
 
     def test_the_floor_shrinks_the_cohort(self, job):
         rows = {

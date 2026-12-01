@@ -5,7 +5,8 @@ Three arms, each the nine committed rung commands trained on GOA release 205,
 differ only in the protein2ipr subset they read (training and transfer):
 
 * ``baseline`` — the committed cell: current protein2ipr, proteins selected by
-  the t1 GAF's non-IEA annotations (``protein2ipr_human.dat.gz``).
+  the t1 GAF's ``manual``-evidence annotations (no IEA, ND or high-throughput
+  codes; ``protein2ipr_human.dat.gz``).
 * ``selctrl`` — current protein2ipr, proteins selected by the t0 and t1 GAFs
   under any evidence: the t0 arm's selection on today's architectures.
 * ``t0`` — InterPro 85.0 (2021-04-08) with that same selection.
@@ -25,6 +26,14 @@ Regeneration (from the repository root)::
     uv run python validation/compare_t0_interpro.py \\
         --t0-gaf data/raw/goa_archive/goa_human.gaf.205.gz \\
         --t1-gaf data/raw/goa_annotations/goa_human.gaf.gz
+
+``--score`` is the transfer score the arms' committed cells were scored on,
+as in ``ablation.py``: ``q`` (``-log10(q)``) or ``h`` (the h-score). The
+default here is ``q``, not ``ablation.py``'s ``h``: the three arms are cells
+committed while ``-log10(q)`` was the score, and are scored here under the
+conventions of that time. A ``--score`` that is not the one an arm's
+committed table was written under is refused before anything is scored
+(``ablation.score_choice_problem``).
 """
 
 from __future__ import annotations
@@ -76,6 +85,8 @@ ARMS = {
     ),
 }
 CONTRASTS = (("selctrl", "baseline"), ("t0", "selctrl"), ("t0", "baseline"))
+#: ``--score`` default: the score the three committed arms were scored on
+DEFAULT_SCORE = abl.SENSITIVITY_SCORE
 
 
 def compare_cell(
@@ -228,6 +239,22 @@ def main() -> int:  # pragma: no cover - I/O wiring
         type=Path,
         default=_HERE / "ablation_cells" / "t0_interpro_comparison.tsv",
     )
+    parser.add_argument(
+        "--score",
+        choices=sorted(abl.TRANSFER_SCORES),
+        default=DEFAULT_SCORE,
+        help="Transfer score the rungs of every arm's committed cell were "
+        "scored on: q, -log10(q) — the score of the three committed arms "
+        "(default) — or h, the h-score",
+    )
+    parser.add_argument(
+        "--supra-source",
+        choices=list(abl.SUPRA_SOURCES),
+        default=abl.SUPRA_SOURCE,
+        help="Which InterPro entries formed every arm's supra-domains, as in "
+        "ablation.py: 'pfam' (default), only entries a Pfam signature matches "
+        "on the protein, or 'all', as in runs made before the option existed",
+    )
     parser.add_argument("--n-bootstrap", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--ci-level", type=float, default=0.95)
@@ -245,15 +272,35 @@ def main() -> int:  # pragma: no cover - I/O wiring
             parser.error(f"--arm {name}: not one of {', '.join(ARMS)}")
         arms[name] = tuple(Path(p) for p in paths)
 
+    # Every arm's committed table first: a wrong --score is said before any
+    # arm is loaded.
+    committed: dict[tuple[str, str, float, str], dict] = {}
+    wrong_score = []
+    for arm, (_, _, committed_dir) in arms.items():
+        table = committed_dir / "ablation_metrics.tsv"
+        frame = pd.read_csv(table, sep="\t")
+        problem = abl.score_choice_problem(frame["method"], args.score, table)
+        if problem:
+            wrong_score.append(f"[{arm}] {problem}")
+        for row in frame.to_dict("records"):
+            committed[(arm, row["aspect"], float(row["min_ic"]), row["method"])] = row
+    if wrong_score:
+        for problem in wrong_score:
+            logger.error(problem)
+        return 1
+
     t0_gaf_sha256 = sha256_file(args.t0_gaf)
     loaded = {}
     aspect_preds: dict[str, dict[str, dict[str, dict]]] = {}
-    committed: dict[tuple[str, str, float, str], dict] = {}
-    for arm, (run_dir, interpro, committed_dir) in arms.items():
+    for arm, (run_dir, interpro, _) in arms.items():
         problems = abl.run_setting_mismatches(
             run_dir,
             abl.LADDER,
-            {"domain_key": "interpro", "evidence_filter": "manual"},
+            {
+                "domain_key": "interpro",
+                "evidence_filter": "manual",
+                "supra_source": args.supra_source,
+            },
             input_sha256={
                 "domain_annotations": sha256_file(interpro),
                 "gaf": t0_gaf_sha256,
@@ -272,8 +319,15 @@ def main() -> int:  # pragma: no cover - I/O wiring
             "interpro",
             "manual",
             cohort_interpro=args.cohort_interpro,
+            supra_source=args.supra_source,
         )
-        methods, _, _ = abl.build_methods(run_dir, inputs, "pscore", "interpro")
+        try:
+            methods, _, _ = abl.build_methods(
+                run_dir, inputs, "pscore", "interpro", score=args.score
+            )
+        except (FileNotFoundError, ValueError) as problem:
+            logger.error(f"[{arm}] {problem}")
+            return 1
         loaded[arm] = inputs
         aspect_preds[arm] = {
             m: {
@@ -282,10 +336,6 @@ def main() -> int:  # pragma: no cover - I/O wiring
             }
             for m in METHODS
         }
-        for row in pd.read_csv(
-            committed_dir / "ablation_metrics.tsv", sep="\t"
-        ).to_dict("records"):
-            committed[(arm, row["aspect"], float(row["min_ic"]), row["method"])] = row
 
     first, *rest = arms
     for arm in rest:

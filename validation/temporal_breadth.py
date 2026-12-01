@@ -31,7 +31,8 @@ Two design points that matter for correctness:
   best. :func:`src.uniprot_annotation_source.parse_uniprot_accessions` supplies
   the t0 membership that an ``AnnotationSource`` cannot.
 * **No evidence filter is available off GO.** GO has evidence codes, so the GO
-  benchmark trains on non-IEA and scores against experimental only. The
+  benchmark trains on ``manual`` evidence (no IEA, ND or high-throughput
+  codes) and scores against experimental only. The
   UniProt-native layers are curated cross-references with no such split, so t0
   and t1 are simply the two snapshots. That is a weaker guarantee against
   automated annotation being counted as truth, and it is stated rather than
@@ -195,9 +196,13 @@ def main() -> int:  # pragma: no cover - I/O wiring
 
     from loguru import logger
 
-    from src.domain_annotation_parser import DomainAnnotationParser
+    from src.domain_annotation_parser import SUPRA_SOURCES, DomainAnnotationParser
     from src.ontology_registry import get_ontology
-    from src.run_manifest import manifest_filename, sha256_file
+    from src.run_manifest import (
+        manifest_filename,
+        parameter_mismatches,
+        sha256_file,
+    )
     from src.uniprot_annotation_source import parse_uniprot_accessions
     from validation.temporal_benchmark import training_input_mismatches
 
@@ -293,6 +298,16 @@ def main() -> int:  # pragma: no cover - I/O wiring
     parser.add_argument(
         "--output", type=Path, default=Path("validation/temporal_breadth_metrics.tsv")
     )
+    parser.add_argument(
+        "--supra-source",
+        default="pfam",
+        choices=list(SUPRA_SOURCES),
+        help="Which InterPro entries formed the run's supra-domains "
+        "(run_dcgo_human.py --supra-source): 'pfam' (default), only entries a "
+        "Pfam signature matches on the protein, or 'all', as in runs made "
+        "before the option existed. The architectures are rebuilt here with "
+        "it.",
+    )
     parser.add_argument("--bootstrap", type=int, default=500)
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()
@@ -330,7 +345,10 @@ def main() -> int:  # pragma: no cover - I/O wiring
     # every one of them used to fail only after that pass had spent its time.
     problems = snapshot_problems(args.ontologies, paths_t0, paths_t1, args.propagate)
     # Carriers come from --interpro: it must be what each t0 run was trained on
-    # (see training_input_mismatches). Runs without a manifest are not checked.
+    # (see training_input_mismatches), and the architectures are rebuilt below
+    # keyed by InterPro entry, in bag mode, under --supra-source: a run made
+    # with other settings has other feature keys or carriers. Runs without a
+    # manifest are not checked.
     interpro_sha256 = sha256_file(args.interpro)
     for ontology in args.ontologies:
         manifest = args.t0_results / manifest_filename(ontology)
@@ -340,6 +358,14 @@ def main() -> int:  # pragma: no cover - I/O wiring
                 for problem in training_input_mismatches(
                     manifest, {"domain_annotations": interpro_sha256}
                 )
+                + parameter_mismatches(
+                    manifest,
+                    {
+                        "domain_key": "interpro",
+                        "supra_mode": "bag",
+                        "supra_source": args.supra_source,
+                    },
+                )
             ]
     if problems:
         for problem in problems:
@@ -348,7 +374,9 @@ def main() -> int:  # pragma: no cover - I/O wiring
 
     logger.info("Parsing domain architectures...")
     architectures = DomainAnnotationParser(
-        max_supra_domain_length=3, min_domain_length=10
+        max_supra_domain_length=3,
+        min_domain_length=10,
+        supra_source=args.supra_source,
     ).parse_protein2ipr_file(args.interpro)
 
     logger.info("Reading the t0 accession set (proteins that existed in 2021)...")

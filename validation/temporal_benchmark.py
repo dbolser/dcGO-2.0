@@ -12,7 +12,10 @@ not provide. The idea, following CAFA:
     ``t1`` experimental term set in that aspect — so every scored term is a
     genuine prediction, never memorised from training.
   * Transfer the ``t0`` domain associations to each benchmark protein via its
-    domains, then score with the CAFA **protein-centric** metrics: ``F_max``,
+    domains — by default the paper's p-score, which sums the **h-scores** of
+    the protein's domains and supra-domains (Fang & Gough 2013, Eq. 1; see
+    :func:`transfer_predictions_pscore` and :func:`load_domain_go_scores`) —
+    then score with the CAFA **protein-centric** metrics: ``F_max``,
     ``S_min`` (information-content weighted) and ``AUPRC``, reported separately
     per GO aspect (BP / MF / CC).
   * Optionally sweep an **information-content floor** (``--min-ic``): excluding
@@ -25,7 +28,14 @@ current ``protein2ipr`` subset, so only the GOA annotations move in time and the
 split is purely on the annotation side. Passing a subset of an archived
 InterPro release (``extract_human_interpro.py --source``) moves the
 architectures to t0 too; it must be the file the predictions were trained on,
-which is checked against the run manifest beside ``--predictions``.
+which is checked against the run manifest beside ``--predictions``. So are the
+settings the architectures are rebuilt with, so that a target protein gets
+the supra-domains training formed: ``--domain-key``, ``--supra-mode`` and
+``--supra-source`` (by default only the InterPro entries a Pfam signature
+matches on the protein combine, InterPro's own definition of a domain
+architecture; single entries are not affected). A run made before
+``--supra-source`` existed combined every entry: score it with
+``--supra-source all``.
 
 The metric maths lives in small pure functions (unit-tested in
 ``tests/unit/test_temporal_benchmark.py``); the ``main`` at the bottom wires them
@@ -48,7 +58,10 @@ import math
 import sys
 from collections import defaultdict
 from pathlib import Path
-from typing import Callable, Container, Iterable, Mapping, Sequence
+from typing import TYPE_CHECKING, Callable, Container, Iterable, Mapping, Sequence
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 # Runnable both as a package module and as a bare script (repo convention).
 _PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -57,6 +70,10 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 from src.information_content import (  # noqa: E402
     information_content_from_term_sets as shared_information_content_from_term_sets,
+)
+from src.run_manifest import (  # noqa: E402
+    H_SCORE_HYPERGEOMETRIC_Z,
+    manifest_for_output,
 )
 
 # The three GO aspect roots — trivially true, excluded from scoring (CAFA does
@@ -77,6 +94,24 @@ NAMESPACE_TO_ASPECT = {
     "molecular_function": "MF",
     "cellular_component": "CC",
 }
+
+#: Columns the pipeline exports the h-score (the hypergeometric z-score) in:
+#: ``hyper_score`` in ``domain_*_associations_significant.tsv`` and
+#: ``association_score`` in ``domain_*_annotations_propagated.tsv``, where an
+#: ancestor row carries the max over the domain's significant descendants.
+H_SCORE_COLUMNS = ("hyper_score", "association_score")
+
+#: What the same columns held before the h-score was a z-score
+#: (:func:`reproduces_legacy_h_score`), as refusal messages spell it.
+LEGACY_H_SCORE_FORMULA = "min(100, max(1, -10 log10 p_value))"
+
+#: Probability columns: ranked as ``-log10`` unless the caller says otherwise.
+PROBABILITY_COLUMNS = frozenset({"p_value", "adj_p_value", "q_value"})
+
+#: Sums closer than this (relative to the largest) are one value: the same
+#: contributions added in another order differ in the last bits, and min-max
+#: scaling would stretch that rounding noise over the whole of [0, 1].
+EQUAL_SUMS_RTOL = 1e-9
 
 GetAncestors = Callable[[str], set[str]]
 # protein -> {go_term: score}
@@ -167,11 +202,12 @@ def build_nk_benchmark_by_aspect(
     already-known terms as misinformation.)
 
     ``t0_known_map`` must be the annotations available to *training* — i.e. under
-    the **same evidence filter the pipeline trained on** (``manual``/non-IEA),
-    not experimental-only. Gating on a narrower set than training would leak: a
-    protein with a computational (e.g. ISS/IBA) t0 label the model already saw
-    could re-enter the held-out set and have that label's later experimental
-    confirmation scored as a fresh prediction. ``t1_exp_map`` holds t1
+    the **same evidence filter the pipeline trained on** (``manual``: no IEA,
+    ND or high-throughput codes), not experimental-only. Gating on a narrower
+    set than training would leak: a protein with a computational (e.g.
+    ISS/IBA) t0 label the model already saw could re-enter the held-out set
+    and have that label's later experimental confirmation scored as a fresh
+    prediction. ``t1_exp_map`` holds t1
     **experimental** annotations (the gold standard). ``predictable_proteins``
     (if given) keeps only proteins with at least one domain.
     """
@@ -286,7 +322,28 @@ def transfer_predictions_pscore(
     domains** (additive evidence), then each protein's scores are **min-max
     normalised to [0, 1]** — a per-protein calibration so the threshold sweep
     ranks each protein's own predictions relative to each other. Aspect roots
-    are dropped. Constant vectors normalise to all-1.
+    are dropped.
+
+    The score the paper sums is the h-score, a z-score, which decides three
+    edge cases:
+
+    * **Only finite, positive contributions are summed.** A z-score of zero or
+      below says the domain's carriers hold the term no more often than
+      chance, which is no evidence for the term: adding it would lower another
+      domain's evidence (negative) or predict the term on nothing (zero). NaN
+      and infinity cannot be summed at all. A term left with no positive
+      contribution is not predicted. At any usual FDR threshold a
+      significant association cannot carry such a score — the one-sided test
+      passes only when the observed overlap exceeds the expected one, in the
+      overall and the relative table alike — so this guards a damaged table
+      rather than a normal one.
+    * **Equal sums normalise to all-1** — a protein with one term, or whose
+      terms are all supported equally, has no weakest term to place at 0, and
+      0 would put its only predictions below the lowest cutoff ``F_max`` reads
+      (:data:`CAFA_MIN_TAU`). Sums within :data:`EQUAL_SUMS_RTOL` of each
+      other count as equal.
+    * Otherwise the protein's weakest term scales to exactly 0 and its
+      strongest to 1.
 
     Before 2026-10-15 every association of a domain added its score to every
     ancestor, so a domain with ``k`` significant descendants of ``T`` added
@@ -299,18 +356,28 @@ def transfer_predictions_pscore(
         sums: dict[str, float] = defaultdict(float)
         for domain in domains:
             if domain not in profiles:
+                # Non-finite scores leave before the max is taken: an infinity
+                # would win an ancestor's max and then be discarded, taking the
+                # domain's finite descendants of that ancestor with it.
                 profiles[domain] = propagate_domain_profile(
-                    domain_go_scores.get(domain, {}), get_ancestors
+                    {
+                        term: s
+                        for term, s in domain_go_scores.get(domain, {}).items()
+                        if math.isfinite(s)
+                    },
+                    get_ancestors,
                 )
             for term, s in profiles[domain].items():
-                sums[term] += s
+                if s > 0:
+                    sums[term] += s
         if not sums:
             continue
         lo, hi = min(sums.values()), max(sums.values())
         span = hi - lo
-        # min-max to [0, 1]; a single/constant score maps to 1.0 (fully supported).
+        # min-max to [0, 1]; equal sums map to 1.0 (see the docstring).
+        constant = span <= EQUAL_SUMS_RTOL * hi
         predictions[protein] = {
-            t: ((v - lo) / span if span > 0 else 1.0) for t, v in sums.items()
+            t: (1.0 if constant else (v - lo) / span) for t, v in sums.items()
         }
     return predictions
 
@@ -679,32 +746,199 @@ def evaluate_aspect(
 # --------------------------------------------------------------------------- #
 # I/O + orchestration                                                          #
 # --------------------------------------------------------------------------- #
+def reproduces_legacy_h_score(
+    p_values: Iterable[float], h_scores: Iterable[float]
+) -> bool:
+    """Whether an h-score column is the old 1-100 score of its own p-values.
+
+    Before the h-score became the hypergeometric z-score the pipeline wrote
+    ``min(100, max(1, -10 * log10(p)))`` in the same column. That value is a
+    function of the row's ``p_value``, so a table in which most rows reproduce
+    it is on the old scale; a z-score reproduces it only by coincidence
+    (measured: every row of a run made before the change, no row of a run
+    made after). The tolerance covers the two-decimal score and the
+    six-significant-figure p-value the pipeline prints.
+    """
+    import numpy as np
+
+    p = np.asarray(p_values, dtype=float)
+    h = np.asarray(h_scores, dtype=float)
+    usable = np.isfinite(p) & np.isfinite(h)
+    if not usable.any():
+        return False
+    legacy = np.clip(-10.0 * np.log10(np.maximum(p[usable], 1e-320)), 1.0, 100.0)
+    return float(np.mean(np.abs(h[usable] - legacy) <= 0.006)) > 0.5
+
+
+class LegacyHScoreError(ValueError):
+    """A predictions file whose h-score is not the hypergeometric z-score.
+
+    The message states the fact and its evidence only. What to do instead is
+    a matter of the caller's own options, so each caller adds it:
+    :func:`main` here names ``--score-column``, ``ablation.load_rung_scores``
+    names ``--score q``.
+    """
+
+
+def recorded_h_score(predictions_file: Path) -> str | None:
+    """The h-score scale the run that wrote a predictions file recorded.
+
+    ``analysis.h_score`` of the manifest that vouches for the file
+    (``src.run_manifest.manifest_for_output``: completed, and listing the
+    file by name and SHA-256). ``None`` when no manifest does, or when the
+    one that does predates the field.
+    """
+    manifest = manifest_for_output(predictions_file)
+    if manifest is None:
+        return None
+    return (manifest.get("analysis") or {}).get("h_score")
+
+
+def legacy_h_score_evidence(
+    frame: pd.DataFrame, score_column: str, path: Path
+) -> str | None:
+    """Why a file's h-score column is on the old 1-100 scale, or ``None``.
+
+    Summing 1-100 scores as if they were z-scores would be silent and wrong
+    (the old score saturated: over a third of significant associations sat at
+    exactly 100). A run made since 2026-11-30 records its scale in its
+    manifest (:func:`recorded_h_score`), and that record is taken as it is.
+    This function is for a file with no such record: the scale is read off
+    the data, by three checks in turn. The first two test p-values against
+    the old formula and are sure; the third is a guess:
+
+    * A table with a ``p_value`` column is tested directly
+      (:func:`reproduces_legacy_h_score`), and that test decides.
+    * The propagated file has no ``p_value``. The significant table its run
+      wrote beside it is tested instead, and decides — provided it is that
+      run's: every score in the propagated file is then one of the table's.
+    * Failing both (no table beside it, or another run's), scores that all
+      lie in [1, 100] with the largest at exactly 100 are taken for the old
+      score's ceiling. This last check can be wrong either way — an old-scale
+      run with no association at p <= 1e-10 passes it, a z-score run whose
+      strongest association is exactly 100.00 fails it — which is why it
+      comes last.
+    """
+    import numpy as np
+    import pandas as pd
+
+    formula = LEGACY_H_SCORE_FORMULA
+    if "p_value" in frame.columns:
+        if reproduces_legacy_h_score(frame["p_value"], frame[score_column]):
+            return f"{score_column} reproduces {formula}"
+        return None
+    scores = frame[score_column].to_numpy(dtype=float)
+    scores = scores[np.isfinite(scores)]
+    name = path.name.replace("_annotations_propagated", "_associations_significant")
+    sibling = path.with_name(name)
+    if name != path.name and sibling.exists():
+        beside = pd.read_csv(
+            sibling, sep="\t", usecols=lambda c: c in {"p_value", "hyper_score"}
+        )
+        if {"p_value", "hyper_score"} <= set(beside.columns) and (
+            np.isin(scores, beside["hyper_score"].to_numpy(dtype=float)).all()
+        ):
+            if reproduces_legacy_h_score(beside["p_value"], beside["hyper_score"]):
+                return (
+                    f"hyper_score in {sibling.name}, written by the same run, "
+                    f"reproduces {formula}"
+                )
+            return None
+    if scores.size and scores.min() >= 1.0 and scores.max() == 100.0:
+        return f"every {score_column} lies in [1, 100] and the largest is exactly 100"
+    return None
+
+
 def load_domain_go_scores(
-    predictions_file, score_column: str = "p_value", neg_log10: bool = True
+    predictions_file: str | Path,
+    score_column: str | None = None,
+    neg_log10: bool | None = None,
 ) -> dict[str, dict[str, float]]:
     """Load a dcGO associations TSV into ``{domain: {go_term: score}}``.
 
-    With ``neg_log10`` (the default, for a p-value column) the score becomes
-    ``-log10(p)`` so that higher = more confident and the confidence ordering has
-    real dynamic range. (The old 1-100 ``hyper_score`` saturated — ~37% of
-    significant associations sat at exactly 100 — which collapsed the threshold
-    sweep; it is now the paper's unbounded hypergeometric z-score.) Set
-    ``neg_log10=False`` to use a column (e.g. ``hyper_score``) verbatim.
-    """
-    import pandas as pd
+    By default the score is the **h-score** — the hypergeometric z-score the
+    paper's transfer sums — read verbatim from whichever of
+    :data:`H_SCORE_COLUMNS` the file carries: ``hyper_score`` in the
+    significant table, ``association_score`` in the propagated file. Name a
+    ``score_column`` to rank on something else; a probability column
+    (:data:`PROBABILITY_COLUMNS`) becomes ``-log10`` so that higher = more
+    confident, any other column is used as it is, and ``neg_log10`` overrides
+    that choice either way.
 
-    df = pd.read_csv(predictions_file, sep="\t")
+    Three things are checked on the way in:
+
+    * A file whose h-score is not the hypergeometric z-score is refused with
+      a :class:`LegacyHScoreError` (a ``ValueError``). The run's manifest
+      decides when it records the scale (:func:`recorded_h_score`: it vouches
+      for the file by SHA-256). For a file without that record — no manifest
+      beside it, another run's, or one from before the field — the old 1-100
+      scale is recognised from the data (:func:`legacy_h_score_evidence`).
+    * Rows with a missing or non-finite score are dropped and counted in a
+      warning — the pipeline writes NaN for a table it could not score, and a
+      NaN can be neither ranked nor summed.
+    * Non-positive h-scores are kept but counted in a warning: the p-score
+      transfer does not sum them (:func:`transfer_predictions_pscore`).
+
+    Duplicate (domain, term) rows keep the higher score.
+    """
+    import numpy as np
+    import pandas as pd
+    from loguru import logger
+
+    path = Path(predictions_file)
+    df = pd.read_csv(path, sep="\t")
+    if score_column is None:
+        carried = [c for c in H_SCORE_COLUMNS if c in df.columns]
+        if len(carried) != 1:
+            raise ValueError(
+                f"{path}: expected exactly one h-score column "
+                f"({' or '.join(H_SCORE_COLUMNS)}), found {carried or 'none'}"
+            )
+        score_column = carried[0]
     required = {"domain", "go_term", score_column}
     missing = required - set(df.columns)
     if missing:
-        raise ValueError(f"Predictions file missing columns: {missing}")
-    # Drop rows with NaN in a required column: a NaN score would poison -log10 and
-    # a NaN key breaks lookups (NaN != NaN). Our files are clean; this is a guard.
-    df = df.dropna(subset=list(required))
+        raise ValueError(f"{path}: missing columns {sorted(missing)}")
+    if neg_log10 is None:
+        neg_log10 = score_column in PROBABILITY_COLUMNS
+    is_h_score = score_column in H_SCORE_COLUMNS and not neg_log10
+    if is_h_score:
+        recorded = recorded_h_score(path)
+        if recorded not in (None, H_SCORE_HYPERGEOMETRIC_Z):
+            raise LegacyHScoreError(
+                f"{path}: its run manifest records the h-score as {recorded!r}, "
+                f"not the hypergeometric z-score ({H_SCORE_HYPERGEOMETRIC_Z!r})."
+            )
+        evidence = (
+            legacy_h_score_evidence(df, score_column, path)
+            if recorded is None
+            else None
+        )
+        if evidence:
+            raise LegacyHScoreError(
+                f"{path}: the h-score is on the old 1-100 scale, not the "
+                f"hypergeometric z-score ({evidence})."
+            )
+    # A NaN key breaks lookups (NaN != NaN).
+    df = df.dropna(subset=["domain", "go_term"])
+    raw = df[score_column].to_numpy(dtype=float)
+    finite = np.isfinite(raw)
+    if not finite.all():
+        logger.warning(
+            f"{path.name}: {int((~finite).sum()):,} rows with a missing or "
+            f"non-finite {score_column} dropped"
+        )
+    if is_h_score and (raw[finite] <= 0).any():
+        logger.warning(
+            f"{path.name}: {int((raw[finite] <= 0).sum()):,} rows carry a "
+            f"non-positive {score_column}; the p-score transfer does not sum them"
+        )
     out: dict[str, dict[str, float]] = defaultdict(dict)
-    for domain, go, raw in zip(df["domain"], df["go_term"], df[score_column]):
+    for domain, go, value in zip(
+        df["domain"][finite], df["go_term"][finite], raw[finite].tolist()
+    ):
         # -log10 with a floor so underflowed p == 0.0 doesn't become +inf.
-        score = -math.log10(max(float(raw), 1e-320)) if neg_log10 else float(raw)
+        score = -math.log10(max(value, 1e-320)) if neg_log10 else value
         prev = out[domain].get(go)
         if prev is None or score > prev:
             out[domain][go] = score
@@ -789,7 +1023,9 @@ def main() -> int:
     from src.domain_annotation_parser import (
         DOMAIN_KEYS,
         SUPRA_MODES,
+        SUPRA_SOURCES,
         DomainAnnotationParser,
+        effective_supra_source,
     )
     from src.goa_parser import EXPERIMENTAL_EVIDENCE, GOAParser, parse_goa_human
     from src.ontology_processor import OntologyProcessor
@@ -833,10 +1069,22 @@ def main() -> int:
         "with it",
     )
     parser.add_argument(
+        "--supra-source",
+        default="pfam",
+        choices=list(SUPRA_SOURCES),
+        help="Which InterPro entries formed the run's supra-domains "
+        "(run_dcgo_human.py --supra-source): 'pfam' (default), only entries a "
+        "Pfam signature matches on the protein, or 'all', as in runs made "
+        "before the option existed. The architectures are rebuilt here with "
+        "it. Does not apply under --domain-key ssf or pfam",
+    )
+    parser.add_argument(
         "--allow-input-mismatch",
         action="store_true",
         help="Score predictions whose run manifest records another protein2ipr "
-        "or GAF than --interpro/--t0-gaf, with a warning instead of an error. "
+        "or GAF than --interpro/--t0-gaf, with a warning instead of an error "
+        "(another --domain-key, --supra-mode or --supra-source is still an "
+        "error). "
         "For a deliberately wider training universe transferred onto the human "
         "subset (scratch_allspecies/13, 14)",
     )
@@ -847,15 +1095,28 @@ def main() -> int:
     )
     parser.add_argument(
         "--score-column",
-        default="p_value",
-        help="Association score column (default: p_value, ranked as -log10)",
+        default=None,
+        help="Association score column. Default: the h-score the pipeline "
+        "exports (hyper_score in the significant table, association_score in "
+        "the propagated file), which is what the paper's p-score sums. "
+        "p_value, adj_p_value and q_value are ranked as -log10; any other "
+        "column is used verbatim",
     )
-    parser.add_argument(
+    score_transform = parser.add_mutually_exclusive_group()
+    score_transform.add_argument(
+        "--neg-log10",
+        dest="neg_log10",
+        action="store_true",
+        default=None,
+        help="Rank --score-column as -log10 (automatic for p_value, "
+        "adj_p_value and q_value)",
+    )
+    score_transform.add_argument(
         "--raw-score",
         dest="neg_log10",
         action="store_false",
-        default=True,
-        help="Use the score column verbatim instead of -log10 (e.g. for hyper_score)",
+        default=None,
+        help="Use --score-column verbatim (automatic for every other column)",
     )
     parser.add_argument(
         "--enable-supra-domains",
@@ -915,19 +1176,30 @@ def main() -> int:
     # training_input_mismatches). Predictions without a manifest are not checked.
     manifest = args.predictions.parent / "run_manifest_go.json"
     if manifest.exists():
-        mismatches = training_input_mismatches(
+        input_mismatches = training_input_mismatches(
             manifest,
             {
                 "domain_annotations": sha256_file(args.interpro),
                 "gaf": sha256_file(args.t0_gaf),
             },
-        ) + parameter_mismatches(
-            manifest, {"domain_key": args.domain_key, "supra_mode": args.supra_mode}
         )
+        # --allow-input-mismatch is for other input files only. How the run
+        # keyed its domains and formed its supra-domains must be how the
+        # architectures are rebuilt here, whatever universe it trained on.
+        # With --disable-supra-domains none is rebuilt, so only the key counts.
+        expected = {"domain_key": args.domain_key}
+        if args.enable_supra_domains:
+            expected["supra_mode"] = args.supra_mode
+            expected["supra_source"] = effective_supra_source(
+                args.domain_key, args.supra_source
+            )
+        setting_mismatches = parameter_mismatches(manifest, expected)
         log = logger.warning if args.allow_input_mismatch else logger.error
-        for problem in mismatches:
+        for problem in input_mismatches:
             log(f"Settings mismatch — {manifest}: {problem}")
-        if mismatches and not args.allow_input_mismatch:
+        for problem in setting_mismatches:
+            logger.error(f"Settings mismatch — {manifest}: {problem}")
+        if setting_mismatches or (input_mismatches and not args.allow_input_mismatch):
             return 1
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
@@ -937,7 +1209,10 @@ def main() -> int:
     get_ancestors = processor.get_ancestors
     term_aspect = build_term_aspect(processor)
 
-    logger.info("Parsing t0 (training) GOA — all non-IEA evidence...")
+    logger.info(
+        "Parsing t0 (training) GOA — manual evidence (no IEA, ND or "
+        "high-throughput codes)..."
+    )
     # Same evidence filter the pipeline trains on. Used for IC, the naive term
     # frequencies, AND the no-knowledge gate — gating on anything narrower than
     # training would leak already-seen labels into the held-out set.
@@ -959,6 +1234,7 @@ def main() -> int:
         min_domain_length=10,
         domain_key=args.domain_key,
         supra_mode=args.supra_mode,
+        supra_source=args.supra_source,
     )
     architectures = dom_parser.parse_protein2ipr_file(args.interpro)
     protein_domains: dict[str, list[str]] = {}
@@ -987,10 +1263,24 @@ def main() -> int:
         )
         return 1
 
-    logger.info(f"Loading t0 domain->GO associations ({args.score_column})...")
-    domain_go_scores = load_domain_go_scores(
-        args.predictions, args.score_column, neg_log10=args.neg_log10
+    logger.info(
+        f"Loading t0 domain->GO associations "
+        f"(score: {args.score_column or 'h-score'})..."
     )
+    try:
+        domain_go_scores = load_domain_go_scores(
+            args.predictions, args.score_column, neg_log10=args.neg_log10
+        )
+    except LegacyHScoreError as problem:
+        logger.error(
+            f"{problem} Re-run the pipeline to transfer on the h-score, or "
+            "pass --score-column adj_p_value (q_value for a propagated file) "
+            "to rank on -log10(q) instead."
+        )
+        return 1
+    except ValueError as problem:
+        logger.error(str(problem))
+        return 1
     # A run trained without the hierarchy skips the pipeline's input cleanup and
     # can still name retired ids; put them on the scoring vocabulary (ids the
     # ontology does not know are dropped) before transfer, or they would be

@@ -136,7 +136,9 @@ class ProcessingParameters:
     min_sequence_length: int = 20
     chunk_size: int = 65536
     timeout: int = 30
-    evidence_filter: str = "manual"  # 'all', 'manual' (no IEA), or 'experimental'
+    # 'all', 'manual' (no IEA, ND or high-throughput codes) or 'experimental';
+    # the code lists are in src/goa_parser.py (parse_goa).
+    evidence_filter: str = "manual"
 
     # Supra-domain configuration
     enable_supra_domains: bool = True

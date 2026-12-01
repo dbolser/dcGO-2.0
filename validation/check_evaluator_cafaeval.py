@@ -15,10 +15,11 @@ What is handed to cafaeval, and what it recomputes itself
   ``go-basic.obo`` (``is_a`` + ``part_of``, obsolete terms dropped), so our
   truth propagation is checked rather than assumed. The cohort itself — CAFA
   no-knowledge targets with a domain — is ours: cafaeval has no notion of it.
-* **Predictions.** Our transferred per-protein scores, already propagated
-  (the p-score sums over ancestors). cafaeval max-propagates them again; for a
-  consistent prediction that is a no-op, which the term-level comparison
-  below verifies.
+* **Predictions.** Our transferred per-protein scores, already propagated:
+  the p-score sums, across the protein's domains, each domain's
+  max-propagated profile, so an ancestor never scores below its descendant.
+  cafaeval max-propagates them again; for a consistent prediction that is a
+  no-op, which the term-level comparison below verifies.
 * **IC weights.** Our marginal t0 IC, passed as cafaeval's information
   accretion file, so its IA-weighted ``ru``/``mi`` are our S ingredients.
 * **IC floor.** cafaeval has no floor. Its ``-no_orphans`` option works by
@@ -50,15 +51,44 @@ Two comparisons
    zero-coverage row, so it lacks the predict-nothing point (recall 0,
    precision 0) that anchors our area at the origin; the anchor, not the
    missing ``tau < th_step`` range, is nearly all of the AUPRC difference
-   (``check_metric_conventions.py`` reports it as ``auprc_anchor``).
+   (``check_metric_conventions.py`` reports it as ``auprc_anchor``). That
+   holds for a table scored under the pre-2026-10-15 conventions; under
+   today's, our numbers leave the anchor out as cafaeval does.
 
-Regeneration::
+Which table is checked
+----------------------
+Three options say how ``--committed-metrics`` was scored; the defaults are
+what ``ablation.py`` writes today, so a table written today is checked with
+none of them.
+
+* ``--score``: the transfer score its rungs were scored on — ``h`` (the
+  default, the h-score) or ``q`` (``-log10(q)``, the score of every table
+  committed before 2026-11-30). A table written under the other one is
+  refused before anything is scored.
+* ``--min-tau`` / ``--anchor-origin``: the scoring conventions, as in
+  ``ablation_pr_decomposition.py``. The defaults are
+  ``resampling.panel_metrics``'s (F_max over thresholds >= 0.001, no
+  zero-coverage point in the AUPRC); a table scored before 2026-10-15 needs
+  ``--min-tau 0 --anchor-origin``. They apply to our side — the sanity gate
+  and the ``*_ours`` columns — and to how F_max and AUPRC are read off
+  cafaeval's curve, which they do not move while ``--th-step`` is at least
+  ``--min-tau``: that curve starts at ``th_step`` and has no zero-coverage
+  row.
+
+How the committed ``evaluator_crosscheck.tsv`` was made (a cell scored on
+``-log10(q)`` under the pre-2026-10-15 conventions). Its runs predate the
+z-score h-score and built supra-domains from adjacent rows, which the current
+evaluators do not rebuild, so this checkout refuses them: run it from the
+revision the table was committed at::
 
     uv run python validation/check_evaluator_cafaeval.py \\
         --t0-gaf data/raw/goa_archive/goa_human.gaf.205.gz \\
         --t1-gaf data/raw/goa_annotations/goa_human.gaf.gz \\
         --run-dir results/ablation-replacedby/ipr_manual \\
         --work-dir results/ablation-cafaeval/ipr_manual
+
+(That revision has none of the three options above: it scored on
+``-log10(q)`` under those conventions and nothing else.)
 """
 
 from __future__ import annotations
@@ -180,14 +210,18 @@ class Curve:
     s: np.ndarray
 
 
-def curve_summary(curve: Curve) -> dict[str, float]:
+def curve_summary(
+    curve: Curve, min_tau: float = rs.CAFA_MIN_TAU, anchor_origin: bool = False
+) -> dict[str, float]:
     """F_max (first max over ascending tau), its tau and coverage, S_min, AUPRC.
 
-    The conventions the committed cell was scored under
-    (``resampling.panel_metrics`` with ``min_tau=0.0, anchor_origin=True``,
-    its defaults before 2026-10-15), so that applied to our own curve it
-    returns the committed numbers and applied to cafaeval's it returns the
-    numbers cafaeval's curve implies.
+    ``min_tau`` and ``anchor_origin`` are ``resampling.panel_metrics``'s
+    conventions and default to its defaults: F_max is read over the
+    thresholds ``>= min_tau``, and the zero-coverage points stay in the AUPRC
+    trapezoid only with ``anchor_origin``. Given the conventions a table was
+    scored under (``min_tau=0.0, anchor_origin=True`` before 2026-10-15), it
+    returns that table's numbers from our own curve, and from cafaeval's the
+    numbers cafaeval's curve implies. S_min reads the whole curve either way.
     """
     if len(curve.tau) == 0:
         return {
@@ -201,16 +235,19 @@ def curve_summary(curve: Curve) -> dict[str, float]:
     p, r = curve.precision, curve.recall
     denom = p + r
     f = np.where(denom > 0, 2 * p * r / np.maximum(denom, 1e-300), 0.0)
-    best = int(np.argmax(f))
+    # No threshold at or above min_tau: no F_max cutoff, as panel_metrics.
+    reachable = np.nonzero(curve.tau >= min_tau)[0]
+    best = int(reachable[np.argmax(f[reachable])]) if len(reachable) else None
+    f_max = float(f[best]) if best is not None else 0.0
     s_best = int(np.argmin(curve.s))
     return {
-        "f_max": float(f[best]),
-        "f_max_tau": float(curve.tau[best]) if f[best] > 0 else 0.0,
-        "coverage_at_fmax": float(curve.coverage[best]),
+        "f_max": f_max,
+        "f_max_tau": float(curve.tau[best]) if f_max > 0 else 0.0,
+        "coverage_at_fmax": float(curve.coverage[best]) if best is not None else 0.0,
         "s_min": float(curve.s[s_best]),
         "s_min_tau": float(curve.tau[s_best]),
         "auprc": tb.auprc(
-            list(zip(curve.tau, p, r, curve.coverage)), anchor_origin=True
+            list(zip(curve.tau, p, r, curve.coverage)), anchor_origin=anchor_origin
         ),
     }
 
@@ -306,6 +343,9 @@ class Job:
     ic: dict[str, float]
     grid: np.ndarray
     n_threads: int
+    #: the conventions the checked table was scored under (:func:`curve_summary`)
+    min_tau: float = rs.CAFA_MIN_TAU
+    anchor_origin: bool = False
 
 
 _JOB: Job | None = None
@@ -398,7 +438,12 @@ def _score_cell(task: tuple[str, float]) -> list[dict]:
                 "truth_mismatch": truth_mismatch,
                 "prediction_mismatch": pred_mismatch,
                 "curve_max_abs_diff": diff,
-                **{f"{k}_cafaeval": v for k, v in curve_summary(reported).items()},
+                **{
+                    f"{k}_cafaeval": v
+                    for k, v in curve_summary(
+                        reported, job.min_tau, job.anchor_origin
+                    ).items()
+                },
             }
         )
         logger.info(
@@ -443,6 +488,14 @@ def main() -> int:  # pragma: no cover - I/O wiring
     )
     parser.add_argument("--domain-key", choices=["interpro", "ssf"], default="interpro")
     parser.add_argument(
+        "--supra-source",
+        choices=list(abl.SUPRA_SOURCES),
+        default=abl.SUPRA_SOURCE,
+        help="Which InterPro entries formed the rungs' supra-domains, as in "
+        "ablation.py: 'pfam' (default), only entries a Pfam signature matches "
+        "on the protein, or 'all', as in runs made before the option existed",
+    )
+    parser.add_argument(
         "--evidence-filter", choices=["all", "manual", "experimental"], default="manual"
     )
     parser.add_argument(
@@ -450,6 +503,29 @@ def main() -> int:  # pragma: no cover - I/O wiring
     )
     parser.add_argument(
         "--committed-metrics", type=Path, default=_HERE / "ablation_metrics.tsv"
+    )
+    parser.add_argument(
+        "--score",
+        choices=sorted(abl.TRANSFER_SCORES),
+        default=abl.PRIMARY_SCORE,
+        help="Transfer score the rungs of --committed-metrics were scored on: "
+        "h, the h-score (default), or q, -log10(q) — the primary score of "
+        "tables committed before 2026-11-30",
+    )
+    parser.add_argument(
+        "--min-tau",
+        type=float,
+        default=rs.CAFA_MIN_TAU,
+        help="Lowest cutoff F_max is read at in --committed-metrics (default: "
+        "%(default)s, the CAFA convention). Tables scored before 2026-10-15 "
+        "used the whole sweep: 0",
+    )
+    parser.add_argument(
+        "--anchor-origin",
+        action="store_true",
+        help="--committed-metrics kept the zero-coverage points in the AUPRC "
+        "trapezoid (the pre-2026-10-15 convention; default: left out, as "
+        "CAFA does)",
     )
     parser.add_argument(
         "--output", type=Path, default=_HERE / "evaluator_crosscheck.tsv"
@@ -469,6 +545,14 @@ def main() -> int:  # pragma: no cover - I/O wiring
     args = parser.parse_args()
     ic_floors = [0.0, 2.0, 4.0]
 
+    committed = pd.read_csv(args.committed_metrics, sep="\t")
+    wrong_score = abl.score_choice_problem(
+        committed["method"], args.score, args.committed_metrics
+    )
+    if wrong_score:
+        logger.error(wrong_score)
+        return 1
+
     # The t1 GAF is not a training input, so no manifest records it; the
     # committed-metrics gate below is what catches a different one.
     problems = manifest_hash_mismatches(
@@ -482,7 +566,11 @@ def main() -> int:  # pragma: no cover - I/O wiring
     problems += abl.run_setting_mismatches(
         args.run_dir,
         abl.LADDER,
-        {"domain_key": args.domain_key, "evidence_filter": args.evidence_filter},
+        {
+            "domain_key": args.domain_key,
+            "evidence_filter": args.evidence_filter,
+            "supra_source": args.supra_source,
+        },
     )
     if problems:
         for problem in problems:
@@ -498,9 +586,15 @@ def main() -> int:  # pragma: no cover - I/O wiring
         args.go_ontology,
         args.domain_key,
         args.evidence_filter,
+        supra_source=args.supra_source,
     )
-    methods, _, _ = abl.build_methods(args.run_dir, inputs, "pscore", args.domain_key)
-    committed = pd.read_csv(args.committed_metrics, sep="\t")
+    try:
+        methods, _, _ = abl.build_methods(
+            args.run_dir, inputs, "pscore", args.domain_key, score=args.score
+        )
+    except (FileNotFoundError, ValueError) as problem:
+        logger.error(str(problem))
+        return 1
     committed_lookup = {
         (r["aspect"], float(r["min_ic"]), r["method"]): r
         for _, r in committed.iterrows()
@@ -518,18 +612,30 @@ def main() -> int:  # pragma: no cover - I/O wiring
                 truth_f, pred_f, taus = cell
                 if not truth_f:
                     continue
-                # The committed cell's conventions (pre-2026-10-15 defaults).
+                # Scored as the checked table was (--min-tau/--anchor-origin).
                 observed = rs.panel_metrics(
                     rs.build_panel(pred_f, truth_f, inputs.ic, taus),
-                    min_tau=0.0,
-                    anchor_origin=True,
+                    min_tau=args.min_tau,
+                    anchor_origin=args.anchor_origin,
                 )
-                com = committed_lookup[(aspect, min_ic, name)]
+                com = committed_lookup.get((aspect, min_ic, name))
+                if com is None:
+                    logger.error(
+                        f"[{aspect} IC>={min_ic:g}] {name}: not in "
+                        f"{args.committed_metrics}"
+                    )
+                    return 1
                 for key in ("f_max", "f_max_tau", "s_min", "auprc", "coverage_at_fmax"):
                     if abs(observed[key] - com[key]) > args.tolerance:
                         logger.error(
                             f"[{aspect} IC>={min_ic:g}] {name}: recomputed {key} "
-                            f"{observed[key]!r} != committed {com[key]!r}"
+                            f"{observed[key]!r} != committed {com[key]!r} "
+                            f"(scored with --score {args.score}, --min-tau "
+                            f"{args.min_tau:g}, zero-coverage points "
+                            f"{'in' if args.anchor_origin else 'out of'} the "
+                            "AUPRC). A table scored before 2026-10-15 needs "
+                            "--min-tau 0 --anchor-origin; one scored since, "
+                            "neither."
                         )
                         return 1
                 cells[(name, aspect, min_ic)] = cell
@@ -574,6 +680,8 @@ def main() -> int:  # pragma: no cover - I/O wiring
         ic=inputs.ic,
         grid=np.arange(args.th_step, 1, args.th_step),
         n_threads=args.threads,
+        min_tau=args.min_tau,
+        anchor_origin=args.anchor_origin,
     )
     logger.info(f"Scoring {len(methods)} methods with cafaeval...")
     tasks = [(name, min_ic) for name in methods for min_ic in ic_floors]

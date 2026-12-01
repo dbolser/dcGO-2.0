@@ -11,12 +11,23 @@ temporal split, its no-knowledge cohort, and its propagated truth):
     rung                what it adds
     ==================  =====================================================
     ``single``          single InterPro domains only
-    ``supra``           + supra-domains (contiguous combinations, len <= 3)
+    ``supra``           + supra-domains (sets of 2-3 distinct domain ids)
     ``supra_input``     + True Path propagation of input annotations
     ``supra_relative``  + relative inference
     ``supra_output``    + True Path propagation of inferred associations
     ``full``            + all three hierarchy stages
     ==================  =====================================================
+
+A supra-domain is every unordered combination of two or three distinct domain
+ids a protein carries, adjacent or not (the pipeline's default ``--supra-mode
+bag``, and the only mode this evaluator scores: :data:`SUPRA_MODE`). Under
+``--domain-key interpro`` the ids that combine on a protein are, by default,
+only the entries a Pfam signature matches there — InterPro's own definition
+of a domain architecture; single entries are not affected. ``--supra-source``
+must be the rungs' (``all`` for rungs trained before the option existed), so
+target proteins get the combinations training formed. The permutation null
+re-labels the rung's own association table, so it has the rung's feature
+family whatever the rung's ``--supra-duplicates``.
 
 **(b) A permutation null**, not one shuffle: ``--n-permutations`` seeded
 re-labellings of the domain -> term map, summarised as a null distribution with a
@@ -43,7 +54,11 @@ without sharing statistics:
   inference is combined before BH correction.
 * Output propagation rungs are read from the pipeline's
   ``domain_go_annotations_propagated.tsv``; all other rungs use the significant
-  association table.
+  association table. The p-score transfer derives each domain's propagated
+  profile itself, and the propagated file holds that same profile, so which
+  of a run's two files is read changes no protein-level score: an output
+  rung can differ from the rung without output propagation only where the
+  two pipeline runs wrote different associations.
 
 Each rung is one ``run_dcgo_human.py --gaf <t0 GAF> --output-dir <run-dir>/<rung>``
 plus its stage flags (``validation/ablation_manifests/*.json`` record the exact
@@ -52,6 +67,10 @@ rungs and this evaluation — with ``--interpro`` set to t0 domain architectures
 ``--interpro`` here must be the protein2ipr file the rungs were trained on,
 ``--t0-gaf`` their GAF and ``--domain-key``/``--evidence-filter`` their
 settings: the driver refuses to score a run whose manifest says otherwise.
+The rungs must also have been trained at one FDR threshold — a component
+contrast between rungs cut at different thresholds measures the cut — so
+rungs whose manifests record different thresholds are refused too, and
+``ablation_provenance.tsv`` records each rung's (``fdr_threshold``).
 
 The scored cohort is the no-knowledge proteins with a domain in
 ``--cohort-interpro`` (default: ``--interpro``). Fixing it to one file lets
@@ -66,16 +85,29 @@ InterPro2GO between the two releases (``validation/temporal_domain_centric.py``,
 paired bootstrap over domains) and the pooled emergence enrichment of its
 supra-domain associations (``temporal_surprise.emergence_enrichment``).
 
-Honest caveat, stated once here and again in ``VALIDATION_PLAN.md``: the True
-Path rungs are scored on ``q_value`` because the propagated output carries no
-``p_value`` column. To keep the ladder comparable, **every** rung's primary score
-is ``-log10(q)``; the ``-log10(p)`` variant of the non-TPR rungs is reported
-alongside as a sensitivity check (``score`` column of the metrics TSV).
+The transfer score
+------------------
+Every rung is transferred on the **h-score**, the hypergeometric z-score the
+paper's p-score sums (Fang & Gough 2013, Eq. 1). Both of a run's files carry
+it: ``hyper_score`` in the significant table and ``association_score`` in the
+propagated file, where an ancestor takes the max over the domain's
+descendants. Each rung is also scored on ``-log10(q)`` as ``<rung>__q``, with
+a paired row against the h-score. ``-log10(q)`` was the primary score of
+every cell committed before 2026-11-30, so that pair is what the change of
+score did; the change was made after those cells had been read, and is post
+hoc with respect to them. ``ablation_provenance.tsv`` names the score and the
+column behind each method. A run whose h-score is still on the old 1-100
+scale is refused (``temporal_benchmark.legacy_h_score_evidence``).
+
+``--score q`` scores every rung on ``-log10(q)`` alone, under its bare name
+and with no ``__q`` rows: the layout of the cells committed before
+2026-11-30, and the only way to score runs whose h-score is on the old scale.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from collections import defaultdict
 from dataclasses import dataclass
@@ -102,7 +134,11 @@ rs = _load_sibling("resampling")
 tdc = _load_sibling("temporal_domain_centric")
 ts = _load_sibling("temporal_surprise")
 
-from src.run_manifest import parameter_mismatches  # noqa: E402  (path set by tb)
+from src.domain_annotation_parser import (  # noqa: E402  (path set by tb)
+    SUPRA_SOURCES,
+    effective_supra_source,
+)
+from src.run_manifest import parameter_mismatches  # noqa: E402
 
 #: How this evaluator rebuilds supra-domains. The surprise and emergence code
 #: (``src.surprise_score``) spells sub-combinations canonically (sorted ids), so
@@ -110,6 +146,10 @@ from src.run_manifest import parameter_mismatches  # noqa: E402  (path set by tb
 #: refused by :func:`run_setting_mismatches` rather than scored on keys that
 #: do not match.
 SUPRA_MODE = "bag"
+
+#: Which InterPro entries form supra-domains when the caller does not say:
+#: the pipeline's default ``--supra-source``, entries a Pfam signature matches.
+SUPRA_SOURCE = "pfam"
 
 
 # --------------------------------------------------------------------------- #
@@ -211,6 +251,35 @@ COMPONENT_EDGES: tuple[tuple[str, str], ...] = (
     ("full", "supra_input_output"),
     ("full", "supra_relative_output"),
 )
+
+
+@dataclass(frozen=True)
+class TransferScore:
+    """A domain -> term score the transfer can be fed, and where a run keeps it."""
+
+    #: as written to the ``score`` column of ``ablation_provenance.tsv``
+    name: str
+    #: its column in ``domain_*_associations_significant.tsv``
+    associations: str
+    #: its column in ``domain_*_annotations_propagated.tsv``
+    propagated: str
+
+    def column(self, rung: Rung) -> str:
+        """The column of ``rung``'s prediction file that carries this score."""
+        return self.propagated if rung.kind == "propagated" else self.associations
+
+
+#: The scores a rung can be transferred on, keyed as the ``--score`` choice of
+#: the drivers that reproduce a committed table. ``h`` is the paper's (its
+#: p-score sums h-scores); ``q`` ranks on ``-log10`` of the BH q-value, an
+#: ancestor in the propagated file taking its best descendant's.
+TRANSFER_SCORES: dict[str, TransferScore] = {
+    "h": TransferScore("h-score", "hyper_score", "association_score"),
+    "q": TransferScore("-log10(q)", "adj_p_value", "q_value"),
+}
+PRIMARY_SCORE = "h"
+#: Scored beside the primary as ``<rung>__q``.
+SENSITIVITY_SCORE = "q"
 
 
 # --------------------------------------------------------------------------- #
@@ -374,6 +443,100 @@ def rung_prediction_file(
     return run_root / rung.run_dir / stem
 
 
+def load_rung_scores(
+    path: Path, rung: Rung, score: str = PRIMARY_SCORE
+) -> dict[str, dict[str, float]]:
+    """A rung's ``{domain: {term: score}}`` on one of :data:`TRANSFER_SCORES`.
+
+    The h-score is read verbatim and ``-log10`` is taken of the q-value
+    (``temporal_benchmark.load_domain_go_scores`` picks the transform from the
+    column). Raises ``ValueError`` for a file without the column, or whose
+    h-score is on the old 1-100 scale; the latter names ``--score q``, the
+    option every driver built on this function offers.
+    """
+    try:
+        return tb.load_domain_go_scores(path, TRANSFER_SCORES[score].column(rung))
+    except tb.LegacyHScoreError as problem:
+        raise tb.LegacyHScoreError(
+            f"{problem} Re-run the pipeline to transfer on the h-score, or "
+            f"pass --score {SENSITIVITY_SCORE} to score every rung on "
+            f"{TRANSFER_SCORES[SENSITIVITY_SCORE].name} instead."
+        ) from problem
+
+
+def table_score(methods: Iterable[str]) -> str:
+    """The ``--score`` an ``ablation_metrics.tsv`` was written under.
+
+    Read off its ``method`` column: only a table scored on the primary score
+    carries the ``<rung>__q`` sensitivity rows (:func:`build_methods`).
+    """
+    suffix = f"__{SENSITIVITY_SCORE}"
+    scored_beside = any(str(method).endswith(suffix) for method in methods)
+    return PRIMARY_SCORE if scored_beside else SENSITIVITY_SCORE
+
+
+def score_choice_problem(methods: Iterable[str], score: str, table: Path) -> str | None:
+    """Why ``--score score`` cannot reproduce a metrics table, or ``None``.
+
+    For the drivers that rebuild a committed table and compare: with the
+    wrong score the bare rung names hold another score's numbers, so this is
+    said before anything is scored rather than found as a mismatch per cell.
+    """
+    found = table_score(methods)
+    if found == score:
+        return None
+    rows = f"<rung>__{SENSITIVITY_SCORE} rows"
+    return (
+        f"{table} was scored on {TRANSFER_SCORES[found].name} (it has "
+        f"{'' if found == PRIMARY_SCORE else 'no '}{rows}), not on "
+        f"{TRANSFER_SCORES[score].name}: pass --score {found}"
+    )
+
+
+def recorded_fdr_thresholds(
+    run_root: Path, rungs: Iterable[Rung]
+) -> dict[str, float | None]:
+    """Each rung's FDR threshold, as its run manifest records it.
+
+    ``None`` for a rung with no manifest, or whose manifest records no
+    threshold.
+    """
+    thresholds: dict[str, float | None] = {}
+    for rung in rungs:
+        manifest = run_root / rung.run_dir / "run_manifest_go.json"
+        value = None
+        if manifest.exists():
+            parameters = json.loads(manifest.read_text(encoding="utf-8")).get(
+                "parameters", {}
+            )
+            value = parameters.get("fdr_threshold")
+        thresholds[rung.name] = None if value is None else float(value)
+    return thresholds
+
+
+def fdr_threshold_mismatches(thresholds: Mapping[str, float | None]) -> list[str]:
+    """Why rungs cannot be compared: they were trained at different FDR thresholds.
+
+    A rung contrast is meant to isolate one component; between rungs cut at
+    different thresholds it also measures the cut. Empty when every recorded
+    threshold is the same one, else one line naming each value and its rungs.
+    Rungs with no recorded threshold (``None``) cannot be compared and are
+    left out, as ``parameter_mismatches`` leaves out any setting a manifest
+    does not record.
+    """
+    by_value: dict[float, list[str]] = defaultdict(list)
+    for name, value in thresholds.items():
+        if value is not None:
+            by_value[value].append(name)
+    if len(by_value) <= 1:
+        return []
+    # repr, not a rounded format: two thresholds that differ are spelled apart.
+    spelled = "; ".join(
+        f"{value!r} ({', '.join(names)})" for value, names in sorted(by_value.items())
+    )
+    return [f"rungs were trained at different FDR thresholds: {spelled}"]
+
+
 def run_setting_mismatches(
     run_root: Path,
     rungs: Iterable[Rung],
@@ -388,11 +551,22 @@ def run_setting_mismatches(
     ``input_sha256``, if given, maps manifest input roles (the protein2ipr and
     the t0 GAF) to the evaluator's digests — see
     ``tb.training_input_mismatches``. The run's ``supra_mode`` is always
-    checked against :data:`SUPRA_MODE`, since the architectures are rebuilt
-    here. Rungs without a manifest are not checked.
+    checked against :data:`SUPRA_MODE`, and its ``supra_source`` against
+    ``expected["supra_source"]`` (default :data:`SUPRA_SOURCE`) as in force
+    for the domain key, since the architectures are rebuilt here; a manifest
+    that records neither was made with positional windows over every entry.
+    Rungs without a manifest are not checked.
+
+    One setting is checked between the rungs rather than against the
+    evaluator, which has no say in it: the FDR threshold
+    (:func:`fdr_threshold_mismatches`).
     """
-    expected = {"supra_mode": SUPRA_MODE, **expected}
-    problems = []
+    expected = {"supra_mode": SUPRA_MODE, "supra_source": SUPRA_SOURCE, **expected}
+    expected["supra_source"] = effective_supra_source(
+        expected.get("domain_key", "interpro"), expected["supra_source"]
+    )
+    rungs = list(rungs)
+    problems = fdr_threshold_mismatches(recorded_fdr_thresholds(run_root, rungs))
     for rung in rungs:
         manifest = run_root / rung.run_dir / "run_manifest_go.json"
         if not manifest.exists():
@@ -451,12 +625,15 @@ def load_benchmark_inputs(
     domain_key: str,
     evidence_filter: str,
     cohort_interpro: Path | None = None,
+    supra_source: str = SUPRA_SOURCE,
 ) -> BenchmarkInputs:  # pragma: no cover - I/O wiring
     """Parse the GAFs, ontology and architectures into the scored benchmark.
 
     The cohort is the no-knowledge proteins with a feature in
     ``cohort_interpro`` (default: ``interpro``); a cohort protein with none in
     ``interpro`` gets no dcGO prediction and is scored as a miss.
+    ``supra_source`` is the rungs' ``--supra-source``: which entries combine
+    into supra-domains on a target protein.
     """
     from loguru import logger
 
@@ -492,6 +669,7 @@ def load_benchmark_inputs(
             min_domain_length=10,
             domain_key=domain_key,
             supra_mode=SUPRA_MODE,
+            supra_source=supra_source,
         ).parse_protein2ipr_file(protein2ipr)
         out: dict[str, list[str]] = {}
         for protein, arch in architectures.items():
@@ -562,72 +740,69 @@ def build_methods(
     inputs: BenchmarkInputs,
     transfer_name: str = "pscore",
     domain_key: str = "interpro",
-) -> tuple[dict[str, dict], list[dict], dict[str, dict]]:  # pragma: no cover - I/O
+    score: str = PRIMARY_SCORE,
+) -> tuple[dict[str, dict], list[dict], dict[str, dict]]:
     """Per-protein predictions for every scored method.
 
-    Each rung under ``-log10(q)``, the ``-log10(p)`` sensitivity variant of each
-    association rung (``<rung>__p``), and the naive baseline. Returns
-    ``(methods, provenance rows, {rung: domain -> term -log10(q) scores})``;
-    the last feeds the permutation null. Raises ``FileNotFoundError`` when a
-    rung's predictions are missing.
+    Each rung transferred on ``score`` under its own name and the naive
+    baseline; on the primary score (the default) also every rung's
+    ``-log10(q)`` variant, ``<rung>__q``. ``score="q"`` scores the rungs on
+    ``-log10(q)`` alone — the layout of a table committed while that was the
+    primary score, for the drivers that must reproduce one. Returns
+    ``(methods, provenance rows, {rung: domain -> term scores})``; the last
+    holds the rungs' ``score`` values and feeds the permutation null. Each
+    provenance row names the score, its column and the FDR threshold the
+    rung's manifest records (``not recorded`` when it records none). Raises
+    ``FileNotFoundError`` when a rung's predictions are missing and
+    ``ValueError`` when they cannot be read on the score asked for.
     """
     transfer = TRANSFERS[transfer_name]
     # A cohort protein with no architecture to transfer through gets no dcGO
     # prediction (only possible with a separate cohort protein2ipr).
     eval_domains = {p: inputs.protein_domains.get(p, []) for p in inputs.eval_proteins}
-
-    def on_scoring_vocabulary(scores: dict) -> dict:
-        return tb.remap_retired_scores(
-            scores, inputs.alt_id_map, inputs.replaced_by_map, inputs.term_aspect
-        )
+    # Method-name suffix -> score: the rung itself, then its sensitivity variant.
+    variants = {"": score}
+    if score == PRIMARY_SCORE:
+        variants[f"__{SENSITIVITY_SCORE}"] = SENSITIVITY_SCORE
 
     methods: dict[str, dict] = {}
     provenance: list[dict] = []
     rung_scores: dict[str, dict] = {}
+    fdr_thresholds = recorded_fdr_thresholds(run_root, LADDER)
     for rung in LADDER:
         path = rung_prediction_file(run_root, rung, domain_key)
         if not path.exists():
             raise FileNotFoundError(f"[{rung.name}] missing predictions: {path}")
         n_rows = association_count(path)
-        # Primary score: -log10(q). Uniform across rungs, because the True Path
-        # output has no p_value column and a ladder scored on two different
-        # columns would confound the component with the score scale.
-        scores_q = tb.load_domain_go_scores(
-            path,
-            "q_value" if rung.kind == "propagated" else "adj_p_value",
-            neg_log10=True,
-        )
-        n_domains = len(scores_q)
-        scores_q = on_scoring_vocabulary(scores_q)
-        rung_scores[rung.name] = scores_q
-        methods[rung.name] = transfer(eval_domains, scores_q, inputs.get_ancestors)
-        provenance.append(
-            {
-                "rung": rung.name,
-                "label": rung.label,
-                "adds": rung.adds,
-                "predictions_file": str(path),
-                "n_rows": n_rows,
-                "n_domains": n_domains,
-                "score": "-log10(q)",
-            }
-        )
-        if rung.kind == "associations":
-            scores_p = on_scoring_vocabulary(
-                tb.load_domain_go_scores(path, "p_value", neg_log10=True)
+        for suffix, key in variants.items():
+            loaded = load_rung_scores(path, rung, key)
+            scores = tb.remap_retired_scores(
+                loaded, inputs.alt_id_map, inputs.replaced_by_map, inputs.term_aspect
             )
-            methods[f"{rung.name}__p"] = transfer(
-                eval_domains, scores_p, inputs.get_ancestors
+            methods[f"{rung.name}{suffix}"] = transfer(
+                eval_domains, scores, inputs.get_ancestors
             )
+            if not suffix:
+                rung_scores[rung.name] = scores
             provenance.append(
                 {
-                    "rung": f"{rung.name}__p",
-                    "label": f"{rung.label} (p-ranked)",
-                    "adds": "sensitivity: score column only",
+                    "rung": f"{rung.name}{suffix}",
+                    "label": (
+                        f"{rung.label} ({TRANSFER_SCORES[key].name})"
+                        if suffix
+                        else rung.label
+                    ),
+                    "adds": "sensitivity: score column only" if suffix else rung.adds,
                     "predictions_file": str(path),
                     "n_rows": n_rows,
-                    "n_domains": n_domains,
-                    "score": "-log10(p)",
+                    "n_domains": len(loaded),
+                    "score": TRANSFER_SCORES[key].name,
+                    "score_column": TRANSFER_SCORES[key].column(rung),
+                    "fdr_threshold": (
+                        "not recorded"
+                        if fdr_thresholds[rung.name] is None
+                        else repr(fdr_thresholds[rung.name])
+                    ),
                 }
             )
     methods["naive"] = tb.naive_predictions(inputs.eval_proteins, inputs.term_freq)
@@ -640,6 +815,8 @@ def build_methods(
             "n_rows": len(inputs.term_freq),
             "n_domains": 0,
             "score": "propagated t0 term frequency",
+            "score_column": "-",
+            "fdr_threshold": "-",
         }
     )
     return methods, provenance, rung_scores
@@ -846,6 +1023,16 @@ def main() -> int:  # pragma: no cover - I/O wiring
         "(default: interpro)",
     )
     parser.add_argument(
+        "--supra-source",
+        choices=list(SUPRA_SOURCES),
+        default=SUPRA_SOURCE,
+        help="Which InterPro entries formed the rungs' supra-domains — must "
+        "match the --supra-source the runs under --run-dir were made with: "
+        "'pfam' (default), only entries a Pfam signature matches on the "
+        "protein, or 'all', as in runs made before the option existed. Does "
+        "not apply under --domain-key ssf",
+    )
+    parser.add_argument(
         "--evidence-filter",
         choices=["all", "manual", "experimental"],
         default="manual",
@@ -858,6 +1045,16 @@ def main() -> int:  # pragma: no cover - I/O wiring
     )
     parser.add_argument("--output-dir", type=Path, default=Path("validation"))
     parser.add_argument("--transfer", choices=sorted(TRANSFERS), default="pscore")
+    parser.add_argument(
+        "--score",
+        choices=sorted(TRANSFER_SCORES),
+        default=PRIMARY_SCORE,
+        help="Transfer score: h, the h-score, with every rung also scored on "
+        "-log10(q) as <rung>__q (default); or q, every rung on -log10(q) alone "
+        "under its bare name — the layout of the cells committed before "
+        "2026-11-30, and the only way to score runs whose h-score is on the "
+        "old 1-100 scale. ablation_provenance.tsv records which",
+    )
     parser.add_argument(
         "--min-ic",
         type=float,
@@ -948,7 +1145,11 @@ def main() -> int:  # pragma: no cover - I/O wiring
     mismatches = run_setting_mismatches(
         args.run_dir,
         LADDER,
-        {"domain_key": args.domain_key, "evidence_filter": args.evidence_filter},
+        {
+            "domain_key": args.domain_key,
+            "evidence_filter": args.evidence_filter,
+            "supra_source": args.supra_source,
+        },
         input_sha256={
             "domain_annotations": inputs_used["interpro_sha256"],
             "gaf": inputs_used["t0_gaf_sha256"],
@@ -958,6 +1159,18 @@ def main() -> int:  # pragma: no cover - I/O wiring
         for problem in mismatches:
             logger.error(f"Settings mismatch — {problem}")
         return 1
+    # Not a refusal: a rung without a manifest is scored unchecked on every
+    # other setting too. Said here, and in the provenance table.
+    unrecorded = [
+        name
+        for name, value in recorded_fdr_thresholds(args.run_dir, LADDER).items()
+        if value is None
+    ]
+    if unrecorded:
+        logger.warning(
+            f"No FDR threshold recorded for {', '.join(unrecorded)}: not "
+            "checked against the other rungs"
+        )
 
     # ---------------------------------------------------------------- inputs --
     inputs = load_benchmark_inputs(
@@ -968,6 +1181,7 @@ def main() -> int:  # pragma: no cover - I/O wiring
         args.domain_key,
         args.evidence_filter,
         cohort_interpro=args.cohort_interpro,
+        supra_source=args.supra_source,
     )
     benchmark, ic, term_aspect = inputs.benchmark, inputs.ic, inputs.term_aspect
     if not inputs.eval_proteins:
@@ -984,18 +1198,21 @@ def main() -> int:  # pragma: no cover - I/O wiring
         ic_floors,
         transfer_proteins=set(inputs.protein_domains) if args.cohort_interpro else None,
     )
+
+    # ----------------------------------------------------- transfer per rung --
+    # Before anything is written: a run that is refused here (a missing rung,
+    # an h-score on the old scale) must leave --output-dir as it found it,
+    # which may be a committed cell.
+    try:
+        methods, provenance, rung_scores = build_methods(
+            args.run_dir, inputs, args.transfer, args.domain_key, score=args.score
+        )
+    except (FileNotFoundError, ValueError) as problem:
+        logger.error(str(problem))
+        return 1
     counts_file = args.output_dir / "ablation_selection_counts.tsv"
     pd.DataFrame(counts).to_csv(counts_file, sep="\t", index=False)
     logger.info(f"✓ Selection-stage counts: {counts_file}")
-
-    # ----------------------------------------------------- transfer per rung --
-    try:
-        methods, provenance, rung_scores = build_methods(
-            args.run_dir, inputs, args.transfer, args.domain_key
-        )
-    except FileNotFoundError as missing:
-        logger.error(str(missing))
-        return 1
     provenance = [{**row, **inputs_used} for row in provenance]
     pd.DataFrame(provenance).to_csv(
         args.output_dir / "ablation_provenance.tsv", sep="\t", index=False
@@ -1062,10 +1279,12 @@ def main() -> int:  # pragma: no cover - I/O wiring
                     rows_here[name][f"{metric}_ci_hi"] = hi
 
             # Paired comparisons that matter: each rung against the component it
-            # adds to, and each rung against the naive baseline.
+            # adds to, against the naive baseline, and against itself on the
+            # sensitivity score (what the choice of transfer score did).
             comparisons = list(COMPONENT_EDGES)
             comparisons += [(r.name, "naive") for r in LADDER]
             comparisons += [("full", "single")]
+            comparisons += [(r.name, f"{r.name}__{SENSITIVITY_SCORE}") for r in LADDER]
             for a_name, b_name in comparisons:
                 if a_name not in panels or b_name not in panels:
                     continue

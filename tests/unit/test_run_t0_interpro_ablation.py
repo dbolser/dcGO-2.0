@@ -2,7 +2,9 @@
 
 Its contract is narrow: every rung command is the one the committed manifest
 records, with only the inputs and the output directory changed, and the cell
-covers the whole ablation ladder.
+covers the whole ablation ladder. ``--fdr-threshold`` is the one analysis
+setting it can change: every rung then carries that threshold exactly once, in
+directories named for it.
 """
 
 import importlib.util
@@ -140,14 +142,32 @@ def test_a_subset_selected_differently_is_cut_again(tmp_path, gafs, evidence, ha
     assert "extract" in _names(source, subset, tmp_path)
 
 
-def _finish(run_dir, rung, status="completed", manifests=runbook.MANIFESTS):
+#: The supra-domain settings a run made today records by default.
+SUPRA_DEFAULTS = {
+    "supra_mode": "bag",
+    "supra_source": "pfam",
+    "supra_duplicates": "drop",
+}
+
+
+def _finish(
+    run_dir,
+    rung,
+    status="completed",
+    manifests=runbook.MANIFESTS,
+    fdr_threshold=None,
+    parameters=SUPRA_DEFAULTS,
+):
     """A rung manifest as run_dcgo_human writes it for this runbook's command."""
     command = runbook.rung_command(
-        manifests / f"{rung}.json", run_dir / rung, run_dir / "subset.dat.gz"
+        manifests / f"{rung}.json",
+        run_dir / rung,
+        run_dir / "subset.dat.gz",
+        fdr_threshold,
     )
     (run_dir / rung).mkdir()
     (run_dir / rung / "run_manifest_go.json").write_text(
-        json.dumps({"status": status, "command": command})
+        json.dumps({"status": status, "command": command, "parameters": parameters})
     )
 
 
@@ -178,6 +198,54 @@ def test_a_completed_rung_from_other_manifests_is_rerun(tmp_path):
     assert "single" in names
 
 
+def test_rungs_trained_before_the_supra_options_are_trained_again(tmp_path):
+    """Their recorded command is the one replayed today, word for word; what
+    changed is what it does. `single` was made today, `supra` in 2026-10
+    (bag mode, every entry, repeats kept), `full` before bag mode."""
+    source = tmp_path / "src.dat.gz"
+    subset = tmp_path / "subset.dat.gz"
+    _cut(subset, source)
+    _finish(tmp_path, "single")
+    _finish(tmp_path, "supra", parameters={"supra_mode": "bag"})
+    _finish(tmp_path, "full", parameters={})
+
+    steps = dict(runbook.build_steps(source, subset, tmp_path, tmp_path))
+    assert "single" not in steps
+    assert "supra" in steps and "full" in steps
+    single = runbook.rung_command(
+        runbook.MANIFESTS / "single.json", tmp_path / "single", subset
+    )
+    assert runbook.stale_reasons(tmp_path / "single", single) == []
+    note = " (not recorded: the run predates the option)"
+    assert runbook.stale_reasons(tmp_path / "supra", steps["supra"]) == [
+        f"run supra_source=all{note}, this run pfam",
+        f"run supra_duplicates=keep{note}, this run drop",
+    ]
+    assert runbook.stale_reasons(tmp_path / "full", steps["full"])[0] == (
+        f"run supra_mode=contiguous{note}, this run bag"
+    )
+    # No finished run, nothing to call stale.
+    assert runbook.stale_reasons(tmp_path / "supra_input", steps["supra_input"]) == []
+
+
+def test_a_dry_run_names_the_stale_rungs_and_why(tmp_path, capsys):
+    run_dir = tmp_path / "runs"
+    run_dir.mkdir()
+    _finish(run_dir, "supra", parameters={"supra_mode": "bag"})
+    argv = ["--dry-run", "--run-dir", str(run_dir), "--eval-dir", str(tmp_path / "e")]
+    argv += ["--subset", str(run_dir / "subset.dat.gz")]
+    assert runbook.main(argv) == 0
+    printed = capsys.readouterr().out
+    headers = [line for line in printed.splitlines() if line.startswith("# ")]
+    assert "# single" in headers
+    (stale,) = [line for line in headers if line.startswith("# supra ")]
+    assert "stale: run supra_source=all" in stale
+    assert "another command" not in stale
+    assert "run supra_duplicates=keep" in stale
+    # Nothing was started or written.
+    assert sorted(p.name for p in run_dir.iterdir()) == ["supra"]
+
+
 def test_a_new_subset_reruns_completed_rungs(tmp_path):
     _finish(tmp_path, "single")  # trained on whatever subset was there before
 
@@ -186,8 +254,9 @@ def test_a_new_subset_reruns_completed_rungs(tmp_path):
 
 
 def test_dry_run_prints_and_runs_nothing(tmp_path, capsys):
-    run_dir = tmp_path / "runs"
-    assert runbook.main(["--dry-run", "--run-dir", str(run_dir)]) == 0
+    run_dir, eval_dir = tmp_path / "runs", tmp_path / "eval"
+    argv = ["--dry-run", "--run-dir", str(run_dir), "--eval-dir", str(eval_dir)]
+    assert runbook.main(argv) == 0
     printed = capsys.readouterr().out
     assert "# full" in printed and "validation/ablation.py" in printed
     assert not run_dir.exists()
@@ -220,3 +289,311 @@ def test_the_subset_sidecar_is_kept_with_the_rung_manifests(tmp_path, monkeypatc
         copied.name,
         *(f"{rung}.json" for rung in runbook.RUNGS),
     }
+
+
+# --------------------------------------------------------------------------- #
+# --fdr-threshold: the same chain at another FDR threshold                     #
+# --------------------------------------------------------------------------- #
+#: The no-option locations, spelled out: they must not move.
+DEFAULT_RUN_DIR = "results/ablation-t0interpro/ipr_manual_v3"
+DEFAULT_EVAL_DIR = "validation/ablation_cells/ipr_manual_t0interpro_v3"
+#: A cell committed before the supra-domain rule of 2026-11-30.
+COMMITTED_EVAL_DIR = "validation/ablation_cells/ipr_manual_t0interpro"
+
+
+def test_without_a_threshold_the_arguments_are_untouched():
+    args = ["run_dcgo_human.py", "--fdr-threshold", "0.05", "--enable-true-path"]
+    assert runbook.with_fdr_threshold(args, None) == args
+
+
+def test_a_threshold_is_added_when_the_command_has_none():
+    args = ["run_dcgo_human.py", "--num-cores", "8", "--enable-true-path"]
+    assert runbook.with_fdr_threshold(args, 1e-3) == [
+        *args,
+        "--fdr-threshold",
+        "0.001",
+    ]
+
+
+@pytest.mark.parametrize("rung", runbook.RUNGS)
+def test_a_threshold_rung_differs_from_the_recorded_one_by_that_flag_alone(rung):
+    manifest = runbook.MANIFESTS / f"{rung}.json"
+    plain = runbook.rung_command(manifest, Path("out") / rung, SUBSET)
+
+    command = runbook.rung_command(manifest, Path("out") / rung, SUBSET, 1e-3)
+
+    assert command == [*plain[:-4], "--fdr-threshold", "0.001", *plain[-4:]]
+
+
+def test_a_threshold_a_manifest_records_is_overridden(tmp_path):
+    manifest = tmp_path / "full.json"
+    command = ["python", "run_dcgo_human.py", "--fdr-threshold", "0.01"]
+    command += ["--output-dir", "elsewhere", "--enable-true-path"]
+    manifest.write_text(json.dumps({"command": command}))
+
+    replayed = runbook.rung_command(manifest, Path("out"), SUBSET, 1e-3)
+
+    # Given last, so it is the one the pipeline runs at.
+    assert runbook.parse_run_request(replayed[2:]).fdr_threshold == 0.001
+    # ... and without the option the command is replayed as recorded.
+    plain = runbook.rung_command(manifest, Path("out"), SUBSET)
+    assert runbook.parse_run_request(plain[2:]).fdr_threshold == 0.01
+
+
+def test_directories_are_named_for_the_threshold():
+    assert str(runbook.RUN_DIR) == DEFAULT_RUN_DIR
+    assert str(runbook.EVAL_DIR) == DEFAULT_EVAL_DIR
+    assert runbook.threshold_dir(runbook.RUN_DIR, None) == Path(DEFAULT_RUN_DIR)
+    assert runbook.threshold_dir(runbook.RUN_DIR, 1e-3) == Path(
+        f"{DEFAULT_RUN_DIR}_fdr0.001"
+    )
+    assert runbook.threshold_dir(runbook.EVAL_DIR, 0.001) == Path(
+        f"{DEFAULT_EVAL_DIR}_fdr0.001"
+    )
+    # One spelling per value, however it was typed.
+    assert runbook.fdr_threshold_arg("1e-3") == runbook.fdr_threshold_arg("0.001")
+
+
+@pytest.mark.parametrize("bad", ["0", "-0.01", "5", "nan"])
+def test_a_threshold_outside_the_unit_interval_is_rejected(bad, capsys):
+    with pytest.raises(SystemExit):
+        runbook.main(["--dry-run", "--fdr-threshold", bad])
+    assert "--fdr-threshold" in capsys.readouterr().err
+
+
+def _dry_run(argv, capsys):
+    """``{step: printed command}`` of a dry run, plus the raw text."""
+    assert runbook.main(["--dry-run", *argv]) == 0
+    printed = capsys.readouterr().out
+    lines = printed.splitlines()
+    assert all(line.startswith("# ") for line in lines[::2])
+    return dict(zip((line[2:] for line in lines[::2]), lines[1::2])), printed
+
+
+def test_the_default_dry_run_is_the_recorded_commands(tmp_path, monkeypatch, capsys):
+    # An empty working directory: nothing is extracted or finished, so every
+    # step is printed, at the default (relative) locations.
+    monkeypatch.chdir(tmp_path)
+    steps, printed = _dry_run([], capsys)
+
+    assert list(steps) == ["verify", "extract", *runbook.RUNGS, "eval"]
+    assert "--fdr-threshold" not in printed
+    for rung in runbook.RUNGS:
+        recorded = json.loads((runbook.MANIFESTS / f"{rung}.json").read_text())
+        args = recorded["command"][1:]
+        args[args.index("--output-dir") + 1] = f"{DEFAULT_RUN_DIR}/{rung}"
+        assert steps[rung] == " ".join(
+            [
+                sys.executable,
+                *args,
+                "--gaf",
+                str(runbook.T0_GAF),
+                "--interpro",
+                str(SUBSET),
+            ]
+        )
+    evaluate = steps["eval"].split()
+    assert evaluate[evaluate.index("--run-dir") + 1] == DEFAULT_RUN_DIR
+    assert evaluate[evaluate.index("--output-dir") + 1] == DEFAULT_EVAL_DIR
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_threshold_dry_run_differs_only_in_the_flag_and_directories(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    default, _ = _dry_run([], capsys)
+    steps, _ = _dry_run(["--fdr-threshold", "1e-3"], capsys)
+
+    assert list(steps) == list(default)
+    inputs = f" --gaf {runbook.T0_GAF} --interpro {SUBSET}"
+    for name, command in default.items():
+        expected = command.replace(
+            DEFAULT_RUN_DIR, f"{DEFAULT_RUN_DIR}_fdr0.001"
+        ).replace(DEFAULT_EVAL_DIR, f"{DEFAULT_EVAL_DIR}_fdr0.001")
+        if name in runbook.RUNGS:
+            assert expected.endswith(inputs)
+            expected = expected.removesuffix(inputs) + " --fdr-threshold 0.001" + inputs
+            assert expected.count("--fdr-threshold") == 1
+        assert steps[name] == expected
+    assert not list(tmp_path.iterdir())
+
+
+def test_explicit_directories_are_used_as_given(tmp_path, capsys):
+    run_dir, eval_dir = tmp_path / "runs", tmp_path / "eval"
+    argv = ["--fdr-threshold", "1e-3"]
+    argv += ["--run-dir", str(run_dir), "--eval-dir", str(eval_dir)]
+    steps, _ = _dry_run(argv, capsys)
+
+    assert f"--output-dir {run_dir / 'full'} " in steps["full"]
+    assert f"--run-dir {run_dir} " in steps["eval"]
+    assert f"--output-dir {eval_dir} " in steps["eval"]
+
+
+def test_a_rung_finished_at_another_threshold_is_not_reused(tmp_path):
+    # The resume rule compares commands, and the threshold is part of one.
+    source = tmp_path / "src.dat.gz"
+    subset = tmp_path / "subset.dat.gz"
+    _cut(subset, source)
+    _finish(tmp_path, "single")  # the recorded command: no --fdr-threshold
+    _finish(tmp_path, "supra", fdr_threshold=1e-3)
+
+    def names(fdr_threshold):
+        steps = runbook.build_steps(
+            source, subset, tmp_path, tmp_path, fdr_threshold=fdr_threshold
+        )
+        return [name for name, _ in steps]
+
+    assert "single" in names(1e-3) and "supra" not in names(1e-3)
+    assert "single" not in names(None) and "supra" in names(None)
+    assert "single" in names(1e-4) and "supra" in names(1e-4)
+
+
+#: The supra-domain settings a rung trained today records.
+SUPRA_TODAY = {"supra_mode": "bag", "supra_source": "pfam", "supra_duplicates": "drop"}
+
+
+def _recorded_at(manifest, fdr_threshold, **parameters):
+    """A manifest that records the FDR threshold its run was made at."""
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(
+        json.dumps(
+            {
+                "status": "completed",
+                "parameters": {"fdr_threshold": fdr_threshold, **parameters},
+            }
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "holds,argv",
+    [
+        (0.01, ["--fdr-threshold", "1e-3"]),  # the 0.01 cell is not replaced
+        (0.001, []),  # ... nor a sensitivity cell by the recorded 0.01 commands
+        (0.001, ["--fdr-threshold", "1e-4"]),
+    ],
+)
+@pytest.mark.parametrize("where", ["run", "eval"])
+def test_a_cell_at_another_threshold_is_never_replaced(
+    tmp_path, capsys, monkeypatch, holds, argv, where
+):
+    # Not a dry run: were the refusal to fail, no step may really be launched.
+    def launched(cmd, **_):
+        raise AssertionError(f"a step was run: {cmd}")
+
+    monkeypatch.setattr(runbook.subprocess, "run", launched)
+    run_dir, eval_dir = tmp_path / "runs", tmp_path / "eval"
+    if where == "run":
+        _recorded_at(run_dir / "full" / "run_manifest_go.json", holds)
+    else:
+        _recorded_at(eval_dir / "manifests" / "full.json", holds)
+    argv = [*argv, "--run-dir", str(run_dir), "--eval-dir", str(eval_dir)]
+
+    assert runbook.main(argv) == 2  # refused before any step is run
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"FDR threshold {holds!r}" in captured.err
+    assert not (run_dir / "single").exists()
+
+
+@pytest.mark.parametrize(
+    "holds,argv", [(0.01, []), (0.001, ["--fdr-threshold", "1e-3"])]
+)
+def test_a_cell_at_the_same_threshold_is_not_refused(tmp_path, capsys, holds, argv):
+    run_dir, eval_dir = tmp_path / "runs", tmp_path / "eval"
+    _recorded_at(run_dir / "full" / "run_manifest_go.json", holds, **SUPRA_TODAY)
+    _recorded_at(eval_dir / "manifests" / "full.json", holds, **SUPRA_TODAY)
+    argv = [*argv, "--run-dir", str(run_dir), "--eval-dir", str(eval_dir)]
+
+    steps, _ = _dry_run(argv, capsys)
+    assert "eval" in steps
+
+
+@pytest.mark.parametrize(
+    "recorded",
+    [
+        {},  # predates the options: contiguous, every entry, repeats kept
+        {**SUPRA_TODAY, "supra_source": "all"},
+        {**SUPRA_TODAY, "supra_duplicates": "keep"},
+    ],
+)
+def test_a_cell_made_under_other_supra_settings_is_not_replaced(
+    tmp_path, capsys, recorded
+):
+    # The evaluation directory is usually a committed cell; scoring a run made
+    # under today's supra-domain rule into it would overwrite another method.
+    run_dir, eval_dir = tmp_path / "runs", tmp_path / "eval"
+    _recorded_at(eval_dir / "manifests" / "full.json", 0.01, **recorded)
+    argv = ["--dry-run", "--run-dir", str(run_dir), "--eval-dir", str(eval_dir)]
+
+    assert runbook.main(argv) == 2
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "other supra-domain settings" in captured.err
+    assert str(eval_dir / "manifests" / "full.json") in captured.err
+
+
+def test_a_committed_cell_is_not_replaced(monkeypatch, capsys):
+    # In the repository itself: a cell committed before the supra-domain rule
+    # of 2026-11-30 is refused as a destination ...
+    monkeypatch.chdir(runbook.REPO)
+    assert runbook.main(["--dry-run", "--eval-dir", COMMITTED_EVAL_DIR]) == 2
+    assert "other supra-domain settings" in capsys.readouterr().err
+    # ... and the run with no directories given does not point at one.
+    assert runbook.main(["--dry-run"]) == 0
+    assert DEFAULT_EVAL_DIR in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        ["--eval-arg=--output-dir", f"--eval-arg={COMMITTED_EVAL_DIR}"],
+        [f"--eval-arg=--output-dir={COMMITTED_EVAL_DIR}"],
+        ["--eval-arg=--run-dir", "--eval-arg=elsewhere"],
+        ["--eval-arg=--out", "--eval-arg=elsewhere"],  # an argparse abbreviation
+    ],
+)
+def test_eval_args_cannot_move_the_directories(override, capsys):
+    # The checks and the manifest copy go by --run-dir/--eval-dir, so the
+    # evaluator must not be pointed anywhere else behind their back.
+    with pytest.raises(SystemExit):
+        runbook.main(["--dry-run", "--fdr-threshold", "1e-3", *override])
+    assert "--eval-arg may not set" in capsys.readouterr().err
+
+
+def test_a_cell_made_under_todays_supra_settings_is_scored_into(tmp_path):
+    run_dir, eval_dir = tmp_path / "runs", tmp_path / "eval"
+    _recorded_at(eval_dir / "manifests" / "full.json", 0.01, **SUPRA_TODAY)
+
+    assert runbook.supra_rule_conflicts(run_dir, eval_dir, tmp_path / "subset") == []
+
+
+@pytest.mark.parametrize(
+    "content,expected",
+    [
+        ({"parameters": {"fdr_threshold": 0.001}}, 0.001),
+        ({"parameters": {"fdr_threshold": 1}}, 1.0),
+        ({"parameters": {}}, None),
+        ({"parameters": None}, None),
+        ({"status": "completed"}, None),
+    ],
+)
+def test_the_threshold_a_manifest_records(tmp_path, content, expected):
+    manifest = tmp_path / "run_manifest_go.json"
+    assert runbook.recorded_threshold(manifest) is None  # no manifest yet
+    manifest.write_text(json.dumps(content))
+
+    assert runbook.recorded_threshold(manifest) == expected
+
+
+def test_a_manifest_without_a_threshold_is_not_a_conflict(tmp_path):
+    run_dir, eval_dir = tmp_path / "runs", tmp_path / "eval"
+    (run_dir / "full").mkdir(parents=True)
+    (run_dir / "full" / "run_manifest_go.json").write_text(
+        json.dumps({"status": "completed", "parameters": None})
+    )
+
+    assert runbook.threshold_conflicts(run_dir, eval_dir, fdr_threshold=1e-3) == []

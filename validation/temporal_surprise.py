@@ -13,8 +13,9 @@ count how often curators added that term by 2026.**
 Concretely, for an association (supra-domain ``S``, term ``t``) scored at ``t0``:
 
 * **Predictions** — proteins carrying ``S`` that had *no* ``t`` at ``t0``
-  (propagated, over the same non-IEA evidence the pipeline trains on, so the
-  gate cannot leak a label the model already saw).
+  (propagated, over the same ``manual`` evidence the pipeline trains on — no
+  IEA, ND or high-throughput codes — so the gate cannot leak a label the
+  model already saw).
 * **Hits** — of those, the ones annotated ``t`` (propagated, experimental
   evidence only) at ``t1``.
 * **Base rate** — the same quantity for the term at large: of *all* domain-
@@ -1360,7 +1361,12 @@ def main() -> int:  # pragma: no cover - I/O wiring, exercised by running it
     if str(project_root) not in sys.path:
         sys.path.insert(0, str(project_root))
 
-    from src.domain_annotation_parser import DOMAIN_KEYS, DomainAnnotationParser
+    from src.domain_annotation_parser import (
+        DOMAIN_KEYS,
+        SUPRA_SOURCES,
+        DomainAnnotationParser,
+        effective_supra_source,
+    )
     from src.goa_parser import EXPERIMENTAL_EVIDENCE, GOAParser, parse_goa_human
     from src.ontology_processor import OntologyProcessor
     from src.run_manifest import parameter_mismatches, sha256_file
@@ -1411,6 +1417,16 @@ def main() -> int:  # pragma: no cover - I/O wiring, exercised by running it
         help="Domain keying the run used (run_dcgo_human.py --domain-key); the "
         "carriers are rebuilt here with it. Supra-domains are rebuilt in bag "
         "mode, the only mode the surprise code supports",
+    )
+    parser.add_argument(
+        "--supra-source",
+        default="pfam",
+        choices=list(SUPRA_SOURCES),
+        help="Which InterPro entries formed the run's supra-domains "
+        "(run_dcgo_human.py --supra-source): 'pfam' (default), only entries a "
+        "Pfam signature matches on the protein, or 'all', as in runs made "
+        "before the option existed. The architectures are rebuilt here with "
+        "it. Does not apply under --domain-key ssf or pfam",
     )
     parser.add_argument(
         "--go-ontology", type=Path, default=Path("data/raw/go_ontology/go-basic.obo")
@@ -1502,7 +1518,14 @@ def main() -> int:  # pragma: no cover - I/O wiring, exercised by running it
                     "gaf": sha256_file(args.t0_gaf),
                 },
             ) + parameter_mismatches(
-                manifest, {"domain_key": args.domain_key, "supra_mode": "bag"}
+                manifest,
+                {
+                    "domain_key": args.domain_key,
+                    "supra_mode": "bag",
+                    "supra_source": effective_supra_source(
+                        args.domain_key, args.supra_source
+                    ),
+                },
             )
             for problem in mismatches:
                 logger.error(f"Settings mismatch — {manifest}: {problem}")
@@ -1534,7 +1557,10 @@ def main() -> int:  # pragma: no cover - I/O wiring, exercised by running it
     processor = OntologyProcessor(args.go_ontology)
     get_ancestors = processor.get_ancestors
 
-    logger.info("Parsing t0 GOA (non-IEA — the evidence the pipeline trains on)...")
+    logger.info(
+        "Parsing t0 GOA (manual evidence: no IEA, ND or high-throughput codes "
+        "— the evidence the pipeline trains on)..."
+    )
     t0_raw = parse_goa_human(args.t0_gaf, evidence_filter="manual")
     logger.info("Parsing t1 GOA (experimental evidence only — the truth)...")
     t1_raw = GOAParser(
@@ -1559,6 +1585,7 @@ def main() -> int:  # pragma: no cover - I/O wiring, exercised by running it
         min_domain_length=10,
         domain_key=args.domain_key,
         supra_mode="bag",
+        supra_source=args.supra_source,
     ).parse_protein2ipr_file(args.interpro)
     universe = set(architectures)
     logger.info(f"  Proteins with domains: {len(universe):,}")

@@ -10,7 +10,13 @@ components (emergence, distinctness, novelty).
 The inputs of the original run are re-read (domain architectures and the
 annotation source) because the emergence test needs the contingency counts for
 the combination *and* for each of its parts, which the association table does
-not carry.
+not carry. The architectures are rebuilt with the run's ``--domain-key`` and
+``--supra-source`` (by default combinations come from Pfam-matched InterPro
+entries only, InterPro's own definition of a domain architecture; single
+entries are unaffected), and a run whose manifest records other settings is
+refused. A sub-pair the run left out of its tests as a repeat of one of its
+parts (``--supra-duplicates drop``) still has carriers here, so a triple is
+still compared with it.
 
 Usage
 -----
@@ -43,7 +49,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.domain_annotation_parser import (  # noqa: E402
     DOMAIN_KEYS,
+    SUPRA_SOURCES,
     DomainAnnotationParser,
+    effective_supra_source,
 )
 from src.hierarchy import closure_ancestors, parse_obo_child_parents  # noqa: E402
 from src.run_manifest import manifest_filename, parameter_mismatches  # noqa: E402
@@ -137,7 +145,7 @@ def measure_region_overlap(
     parts: Sequence[str],
     proteins: Iterable[str],
     architectures: Dict[str, object],
-    key_of: Callable[[object], str],
+    domain_parser: DomainAnnotationParser,
 ) -> float:
     """Median largest pairwise overlap between the combination's matched regions.
 
@@ -150,15 +158,18 @@ def measure_region_overlap(
     directly made the median — and therefore whether a candidate cleared
     ``--max-overlap`` — vary between runs on identical inputs.
 
-    ``key_of`` must be the same keying the run used (``--domain-key``), or the
-    architecture strings rebuilt here will not match the features in the
-    associations file and every region lookup will miss.
+    ``domain_parser`` must be the parser that built ``architectures`` with the
+    run's settings. It supplies the keying (``--domain-key``), without which
+    the ids rebuilt here would not match the features in the associations
+    file, and the rows a combination is formed from (``--supra-source``): a
+    part is located by its first row among those — a Pfam match under the
+    default source rule — not its first row of any signature.
     """
     overlaps: List[float] = []
     for protein in sorted(proteins)[:OVERLAP_SAMPLE]:
         arch = architectures[protein]
-        annotations = arch.domain_annotations
-        domain_ids = [key_of(a) for a in annotations]
+        annotations = domain_parser.combination_rows(arch.domain_annotations)
+        domain_ids = [domain_parser.domain_key_of(a) for a in annotations]
         intervals = [(a.start, a.end) for a in annotations]
         regions = locate_feature_regions(domain_ids, intervals, parts)
         if regions:
@@ -247,6 +258,15 @@ def main() -> int:
         help="Domain keying the run used. Must match run_dcgo_human.py's "
         "--domain-key, since the architectures are rebuilt here.",
     )
+    parser.add_argument(
+        "--supra-source",
+        default="pfam",
+        choices=list(SUPRA_SOURCES),
+        help="Which InterPro entries formed the run's combinations "
+        "(run_dcgo_human.py --supra-source): 'pfam', only entries a Pfam "
+        "signature matches on the protein, or 'all', as in runs made before "
+        "the option existed. Does not apply under --domain-key ssf or pfam",
+    )
     # The generic DR escape hatch needs the same selection the run used, or
     # rebuilding its annotations below raises KeyError('xref_db').
     parser.add_argument(
@@ -290,7 +310,9 @@ def main() -> int:
         type=float,
         default=0.5,
         help="Drop combinations whose constituent regions overlap more than this "
-        "(redundant InterPro signatures for one region); 1.0 keeps everything",
+        "(redundant InterPro signatures for one region); 1.0 keeps everything. "
+        "A constituent is located among the rows the run formed combinations "
+        "from (--supra-source): its Pfam matches by default",
     )
     parser.add_argument(
         "--alpha", type=float, default=0.05, help="FDR level for the emergence test"
@@ -406,13 +428,20 @@ def main() -> int:
         return 1
 
     # The architectures are rebuilt below, so they must be keyed as the run's
-    # were. Sub-combinations are spelled canonically (src.surprise_score), so
-    # only bag-mode supra-domains can be scored. A run without a manifest is
-    # not checked.
+    # were and combined from the same rows. Sub-combinations are spelled
+    # canonically (src.surprise_score), so only bag-mode supra-domains can be
+    # scored. A run without a manifest is not checked.
     manifest = associations_path.parent / manifest_filename(ontology_label)
     if manifest.exists():
         mismatches = parameter_mismatches(
-            manifest, {"domain_key": args.domain_key, "supra_mode": "bag"}
+            manifest,
+            {
+                "domain_key": args.domain_key,
+                "supra_mode": "bag",
+                "supra_source": effective_supra_source(
+                    args.domain_key, args.supra_source
+                ),
+            },
         )
         for problem in mismatches:
             logger.error(f"Settings mismatch — {manifest}: {problem}")
@@ -454,6 +483,7 @@ def main() -> int:
         min_domain_length=10,
         domain_key=args.domain_key,
         supra_mode="bag",
+        supra_source=args.supra_source,
     )
     architectures = domain_parser.parse_protein2ipr_file(interpro_file)
     universe = set(annotations) & set(architectures)
@@ -539,7 +569,7 @@ def main() -> int:
             parts,
             carriers & annotated,
             architectures,
-            domain_parser.domain_key_of,
+            domain_parser,
         )
         novelty, status = novelty_factor(
             term,

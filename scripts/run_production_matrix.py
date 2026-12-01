@@ -4,14 +4,27 @@ The deliverable driver for the 2026-08 expansion (see data/ACQUISITION_MATRIX.md
 and the project mandate): one run per ontology layer in each applicable
 configuration, sequentially, with manifests, restartable.
 
-Configurations per layer:
+Cells per layer. A cell's name ends in a suffix that states the
+``run_dcgo_human.py`` configuration it runs. The hierarchical cells' suffix is
+computed from their flags, and ``--extra-arg`` may not turn a hierarchy stage
+on, so a name cannot disagree with what the cell ran:
 
-* ``baseline`` — the overall inference alone, every layer. For flat
-  cross-reference vocabularies this is the only possible configuration.
-* ``paperparity`` — hierarchical layers only: input True-Path propagation,
-  relative inference combined before BH, True-Path propagation of the results,
-  and the ``--min-ic 1`` reporting floor (the recommended production floor;
-  kills the DAG roots and the near-universal band, VALIDATION_PLAN item 2).
+* ``baseline`` — the ``overall-test`` configuration (the run with no hierarchy
+  flags: the overall Fisher test alone), every layer. For flat
+  cross-reference vocabularies this is the only possible configuration. The
+  suffix is the matrix's historical name for it and is kept because the
+  on-disk cell directories use it; it has nothing to do with the CAFA naive
+  baseline of the validation documents.
+* ``paperparity`` — the ``paper-model`` configuration, hierarchical layers
+  only: input True-Path propagation, relative inference combined before BH,
+  True-Path propagation of the results. The matrix adds the ``--min-ic 1``
+  reporting floor (the recommended production floor; kills the DAG roots and
+  the near-universal band, VALIDATION_PLAN item 2), which is not part of the
+  configuration name.
+* ``custom`` — only when ``--paperparity-flags`` replaces the hierarchical
+  flags with a mix that is not all three stages: such cells are named
+  ``<layer>_custom``, so nothing called ``paperparity`` is ever anything but
+  the paper model.
 
 GO additionally runs with ``--species allspecies`` (the winning training
 universe, MULTISPECIES_BACKGROUND.md) and in ``--evidence-filter experimental``
@@ -22,7 +35,14 @@ species-agnostic.
 
 Restartable: a run whose output directory already contains its run manifest is
 skipped, so a crashed or interrupted matrix resumes where it stopped. Per-run
-failures are recorded and do not stop the matrix.
+failures are recorded and do not stop the matrix. A cell on disk is skipped
+only if it is the cell this matrix would run: the same command, and the same
+supra-domain settings (``--supra-mode``, ``--supra-source``,
+``--supra-duplicates``) as that command has today. Their defaults have
+changed without the command changing — by default combinations now come from
+Pfam-matched InterPro entries only, and one carried by exactly the proteins
+of one of its parts is not tested — so a cell made before is reported STALE,
+neither reused nor overwritten.
 """
 
 from __future__ import annotations
@@ -31,12 +51,21 @@ import argparse
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.ontology_registry import ONTOLOGIES  # noqa: E402
-from src.run_manifest import manifest_filename, same_command  # noqa: E402
+from src.run_manifest import manifest_filename  # noqa: E402
+from src.runner import (  # noqa: E402
+    CUSTOM,
+    OVERALL_TEST,
+    PAPER_MODEL,
+    PAPER_MODEL_FLAGS,
+    parse_run_request,
+    reuse_problems,
+)
 
 #: Layers learned on a non-human organism's own proteins.
 SPECIES_FOR_ONTOLOGY = {
@@ -53,17 +82,48 @@ EXCLUDED = {
     "xref",  # generic escape hatch; needs --xref-db, not a curated layer
 }
 
-PAPER_PARITY_FLAGS = [
-    "--propagate-annotations",
-    "--enable-relative-inference",
-    "--enable-true-path",
-    "--min-ic",
-    "1",
-]
+#: The hierarchical cell's flags: the three paper-model stages, spelled out,
+#: plus the production IC floor. Spelled out rather than ``--paper-model``
+#: because a finished cell is reused only if its recorded command is the one
+#: being run (``reuse_problems``), and the cells on disk recorded these.
+PAPER_PARITY_FLAGS = (*PAPER_MODEL_FLAGS, "--min-ic", "1")
+
+#: Cell-name suffix for each ``run_dcgo_human.py`` configuration name.
+CELL_SUFFIX = {
+    OVERALL_TEST: "baseline",
+    PAPER_MODEL: "paperparity",
+    CUSTOM: "custom",
+}
 
 
-def build_matrix() -> list[tuple[str, list[str]]]:
-    """(run_name, extra CLI args) for every cell of the matrix."""
+def hierarchical_suffix(flags: Sequence[str]) -> str:
+    """Cell-name suffix for hierarchical cells run with *flags*.
+
+    The flags go through ``run_dcgo_human.py``'s own parser, so the suffix is
+    what that run will call itself (and an unparseable flag list exits here,
+    before any cell runs). Flags that turn no hierarchy stage on are refused:
+    that cell would be a second copy of the layer's ``baseline`` cell.
+    """
+    suffix = CELL_SUFFIX[parse_run_request(list(flags)).configuration]
+    if suffix == CELL_SUFFIX[OVERALL_TEST]:
+        raise ValueError(
+            f"hierarchical flags {' '.join(flags)!r} turn on no hierarchy "
+            f"stage: that is the {OVERALL_TEST} configuration, which every "
+            "layer already runs as its baseline cell"
+        )
+    return suffix
+
+
+def build_matrix(
+    hierarchical_flags: Sequence[str] = PAPER_PARITY_FLAGS,
+) -> list[tuple[str, list[str]]]:
+    """(run_name, extra CLI args) for every cell of the matrix.
+
+    *hierarchical_flags* are the flags of each hierarchical layer's second
+    cell; its name suffix follows from them (:func:`hierarchical_suffix`).
+    """
+    hierarchical_flags = list(hierarchical_flags)
+    hierarchical = hierarchical_suffix(hierarchical_flags)
     cells: list[tuple[str, list[str]]] = []
     for key, entry in sorted(ONTOLOGIES.items()):
         if key in EXCLUDED:
@@ -76,7 +136,7 @@ def build_matrix() -> list[tuple[str, list[str]]]:
             name = f"{key}_{species}"
         cells.append((f"{name}_baseline", list(base)))
         if entry.supports_true_path:
-            cells.append((f"{name}_paperparity", base + PAPER_PARITY_FLAGS))
+            cells.append((f"{name}_{hierarchical}", base + hierarchical_flags))
 
     # GO extras: the allspecies training universe, and the experimental-evidence
     # (direct, non-IEA) contrast, in both configurations.
@@ -84,8 +144,8 @@ def build_matrix() -> list[tuple[str, list[str]]]:
     cells.append(("go_allspecies_baseline", go + ["--species", "allspecies"]))
     cells.append(
         (
-            "go_allspecies_paperparity",
-            go + ["--species", "allspecies"] + PAPER_PARITY_FLAGS,
+            f"go_allspecies_{hierarchical}",
+            go + ["--species", "allspecies"] + hierarchical_flags,
         )
     )
     cells.append(
@@ -93,8 +153,8 @@ def build_matrix() -> list[tuple[str, list[str]]]:
     )
     cells.append(
         (
-            "go_experimental_paperparity",
-            go + ["--evidence-filter", "experimental"] + PAPER_PARITY_FLAGS,
+            f"go_experimental_{hierarchical}",
+            go + ["--evidence-filter", "experimental"] + hierarchical_flags,
         )
     )
     return cells
@@ -119,27 +179,46 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         default=[],
         help="extra run_dcgo_human.py argument appended to every cell "
-        "(repeatable; e.g. --extra-arg=--fdr-threshold --extra-arg=0.001)",
+        "(repeatable; e.g. --extra-arg=--fdr-threshold --extra-arg=0.001). "
+        "It may not turn a hierarchy stage on: a cell's name states its "
+        "configuration, so the stages belong to the cell's own flags",
     )
     parser.add_argument(
         "--paperparity-flags",
         default=None,
-        help="override the hierarchical configuration's flags (one string, "
-        "split on whitespace), e.g. '--propagate-annotations --enable-true-path "
-        "--min-ic 1' when the ablation picks a rung without relative inference",
+        help="replace the hierarchical cells' flags (one string, split on "
+        "whitespace), e.g. '--propagate-annotations --enable-true-path "
+        "--min-ic 1' when the ablation picks a rung without relative "
+        "inference. The cells keep the name <layer>_paperparity only if the "
+        "flags are still the paper-model configuration (all three hierarchy "
+        "stages); any other mix names them <layer>_custom",
     )
     parser.add_argument(
         "--configs",
         nargs="*",
-        choices=["baseline", "paperparity"],
+        choices=list(CELL_SUFFIX.values()),
         default=None,
-        help="run only cells of these configurations",
+        help="run only cells with these name suffixes: baseline (the "
+        "overall-test configuration), paperparity (paper-model) or custom "
+        "(see --paperparity-flags)",
     )
     args = parser.parse_args(argv)
 
-    if args.paperparity_flags is not None:
-        PAPER_PARITY_FLAGS[:] = args.paperparity_flags.split()
-    cells = build_matrix()
+    if parse_run_request(args.extra_arg).configuration != OVERALL_TEST:
+        parser.error(
+            "--extra-arg may not turn a hierarchy stage on: every cell would "
+            "run another configuration than its name states. Use "
+            "--paperparity-flags to change the hierarchical cells"
+        )
+    hierarchical_flags = (
+        PAPER_PARITY_FLAGS
+        if args.paperparity_flags is None
+        else args.paperparity_flags.split()
+    )
+    try:
+        cells = build_matrix(hierarchical_flags)
+    except ValueError as exc:
+        parser.error(f"--paperparity-flags: {exc}")
     if args.only:
         wanted = set(args.only)
         unknown = wanted - {name for name, _ in cells}
@@ -177,15 +256,18 @@ def main(argv: list[str] | None = None) -> int:
         ]
         manifest = out_dir / manifest_filename(ontology)
         if manifest.exists():
-            if same_command(manifest, cmd):
+            problems = reuse_problems(manifest, cmd)
+            if not problems:
                 print(f"[{i}/{len(cells)}] {name}: manifest exists, skipping")
                 skipped += 1
             else:
-                # Neither reuse nor overwrite a cell made with other flags.
+                # Neither reuse nor overwrite a cell made with other flags or
+                # under other supra-domain settings.
                 failures.append(name)
                 print(
-                    f"[{i}/{len(cells)}] {name}: STALE — {manifest} records "
-                    "another command; remove the cell or use another --output-root",
+                    f"[{i}/{len(cells)}] {name}: STALE — {manifest}: "
+                    f"{'; '.join(problems)}. Remove the cell or use another "
+                    "--output-root",
                     flush=True,
                 )
             continue

@@ -77,6 +77,12 @@ from loguru import logger
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.gwas_annotation_source import normalise_efo_id  # noqa: E402
+from src.runner import (  # noqa: E402
+    CUSTOM,
+    OVERALL_TEST,
+    PAPER_MODEL,
+    configuration_name,
+)
 
 # ---------------------------------------------------------------------------
 # Name-source inputs (the same files the production runs consumed).
@@ -653,6 +659,33 @@ def named(provider: Callable[[str], str | None], term: str) -> str | None:
 # ---------------------------------------------------------------------------
 
 
+#: INDEX.md's ``config`` label for each ``run_dcgo_human.py`` configuration
+#: name. The labels are the production matrix's cell vocabulary
+#: (``scripts/run_production_matrix.py``), which the release file names carry.
+CONFIG_LABELS = {
+    OVERALL_TEST: "baseline",
+    PAPER_MODEL: "paper-parity",
+    CUSTOM: "custom",
+}
+
+
+def config_label(params: dict) -> str:
+    """The ``config`` label of a run, from the stage flags its manifest records.
+
+    A cell is ``paper-parity`` only if all three hierarchy stages ran (the
+    ``paper-model`` configuration) and ``baseline`` only if none did
+    (``overall-test``); any other mix is ``custom``. A flag the manifest does
+    not record was not on.
+    """
+    return CONFIG_LABELS[
+        configuration_name(
+            propagate_annotations=bool(params.get("propagate_annotations")),
+            enable_relative_inference=bool(params.get("enable_relative_inference")),
+            enable_true_path=bool(params.get("enable_true_path")),
+        )
+    ]
+
+
 @dataclass
 class CellResult:
     cell: str
@@ -748,7 +781,7 @@ def annotate_cell(
         label=label,
         species=params.get("species", "human"),
         evidence=params.get("evidence_filter", "manual"),
-        config="paper-parity" if params.get("propagate_annotations") else "baseline",
+        config=config_label(params),
         rows=rows,
         distinct_domains=len(domains),
         distinct_terms=len(terms),
@@ -774,6 +807,13 @@ def write_index(results: list[CellResult], output_dir: Path, commits: set[str]) 
         "Columns are the production output with `domain_name` and `term_name`",
         'inserted (supra-domain names join constituents with " + "). Unnamed',
         "ids keep an empty name column; `named terms` counts distinct terms.",
+        "",
+        "`config` is read from the stage flags in each cell's run manifest:",
+        "`baseline` is the `overall-test` configuration of `run_dcgo_human.py`",
+        "(the overall Fisher test alone: no input propagation, no relative test,",
+        "no output propagation); `paper-parity` is the `paper-model`",
+        "configuration (all three); `custom` is any other mix. An IC reporting",
+        "floor (`--min-ic`) is not part of the label; the manifest records it.",
         "",
         "| file | ontology | species | evidence | config | rows | domains | terms | named terms | source sha256 |",
         "|---|---|---|---|---|---:|---:|---:|---:|---|",

@@ -20,7 +20,7 @@ SPECIES="${SPECIES:-human}"
 JOBS="${JOBS:-2}"
 GO_OBO="${GO_OBO:-data/raw/go_ontology/go-basic.obo}"
 
-# Configuration name, then the flags that define it. The pipeline's defaults are
+# Rung label, then the flags that define it. The pipeline's defaults are
 # supra-domains ON and True Path OFF, so "disabling" True Path means omitting
 # its flag — there is deliberately no --disable-true-path option, and an earlier
 # version of this script passed one, which made every configuration fail
@@ -31,13 +31,29 @@ GO_OBO="${GO_OBO:-data/raw/go_ontology/go-basic.obo}"
 # both at once for GO, which is why the §4 ablation could not say which of them
 # produced its result. `05_supra_relative_true_path` is the rung equivalent to
 # the old `04_supra_true_path`.
+#
+# Each rung in run_dcgo_human.py's configuration names (the name depends only
+# on input propagation, the relative test and output propagation; each run's
+# log and manifest state it):
+#   01_single_only               overall-test, single domains only
+#   02_true_path_only            custom (output propagation), single domains only
+#   03_supra_only                overall-test: the run with no flags
+#   04_supra_true_path           custom (output propagation)
+#   05_supra_relative_true_path  custom (relative test + output propagation;
+#                                no input propagation, so not the paper model)
+#   06_supra_relative_only       custom (relative test)
+#   07_supra_paper_model         paper-model (all three, via --paper-model);
+#                                the only rung with input propagation
+# No rung is called "baseline": the validation documents use that word for the
+# CAFA naive predictor.
 CONFIGS=(
-  "01_baseline|--disable-supra-domains"
+  "01_single_only|--disable-supra-domains"
   "02_true_path_only|--disable-supra-domains --enable-true-path --go-ontology ${GO_OBO}"
   "03_supra_only|"
   "04_supra_true_path|--enable-true-path --go-ontology ${GO_OBO}"
   "05_supra_relative_true_path|--enable-relative-inference --enable-true-path --go-ontology ${GO_OBO}"
   "06_supra_relative_only|--enable-relative-inference --go-ontology ${GO_OBO}"
+  "07_supra_paper_model|--paper-model --go-ontology ${GO_OBO}"
 )
 
 INTERPRO="data/interim/protein2ipr_${SPECIES}.dat.gz"
@@ -63,7 +79,7 @@ for path in "${INTERPRO}" "${GAF}"; do
 done
 if [[ ! -f "${GO_OBO}" ]]; then
   echo "ERROR: missing GO ontology: ${GO_OBO}" >&2
-  echo "       (needed by the --enable-true-path configurations)" >&2
+  echo "       (needed by every rung that turns a hierarchy stage on)" >&2
   missing=1
 fi
 if (( missing )); then
@@ -130,10 +146,15 @@ echo "=========================================="
 echo ""
 echo "Results: ${ANALYSIS_DIR}/"
 echo ""
-echo "  01_baseline          Single domains only"
-echo "  02_true_path_only    Single domains + GO DAG propagation"
-echo "  03_supra_only        + contiguous domain combinations (the default)"
-echo "  04_supra_true_path   + GO DAG propagation"
+echo "  01_single_only               overall-test configuration, single domains only"
+echo "  02_true_path_only            single domains + output propagation up the GO DAG"
+echo "  03_supra_only                overall-test configuration (the run with no flags):"
+echo "                               single domains + domain combinations"
+echo "  04_supra_true_path           + output propagation"
+echo "  05_supra_relative_true_path  + relative inference and output propagation"
+echo "  06_supra_relative_only       + relative inference"
+echo "  07_supra_paper_model         paper-model configuration: input propagation,"
+echo "                               relative inference and output propagation"
 echo ""
 echo "Per configuration:"
 echo "  domain_go_associations_significant.tsv   all associations at FDR < 0.01"

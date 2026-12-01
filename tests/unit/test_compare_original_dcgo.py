@@ -214,3 +214,83 @@ class TestAgreement:
 
     def test_empty_sides_do_not_divide_by_zero(self):
         assert compare.agreement(set(), {1}) == (0, "", "0.0000", "0.0000")
+
+
+class TestBuildUniverse:
+    """Our observed supra-domain architectures are the ones the run tested."""
+
+    @pytest.fixture
+    def inputs(self, tmp_path):
+        # SSF1 only ever sits beside SSF2 (P1, P2); SSF2 is also on P3 alone,
+        # and SSF3 joins SSF2 on P3 and P4 while SSF3 is also on P5.
+        interpro = tmp_path / "protein2ipr.dat.gz"
+        rows = [
+            "P1\tIPR1\tA\tSSF1\t10\t100",
+            "P1\tIPR2\tB\tSSF2\t200\t300",
+            "P2\tIPR1\tA\tSSF1\t10\t100",
+            "P2\tIPR2\tB\tSSF2\t200\t300",
+            "P3\tIPR2\tB\tSSF2\t200\t300",
+            "P3\tIPR3\tC\tSSF3\t400\t500",
+            "P4\tIPR2\tB\tSSF2\t200\t300",
+            "P4\tIPR3\tC\tSSF3\t400\t500",
+            "P5\tIPR3\tC\tSSF3\t400\t500",
+            # Annotated but outside the SSF universe; and the reverse.
+            "P6\tIPR9\tPfam only\tPF00009\t10\t100",
+            "P7\tIPR1\tA\tSSF1\t10\t100",
+        ]
+        with gzip.open(interpro, "wt") as fh:
+            fh.write("\n".join(rows))
+        gaf = tmp_path / "goa.gaf.gz"
+        with gzip.open(gaf, "wt") as fh:
+            fh.write("!gaf-version: 2.2\n")
+            for protein in ("P1", "P2", "P3", "P4", "P5", "P6"):
+                fh.write(
+                    "\t".join(
+                        [
+                            "UniProtKB",
+                            protein,
+                            protein,
+                            "",
+                            "GO:0000001",
+                            "PMID:1",
+                            "IDA",
+                            "",
+                            "F",
+                            "",
+                            "",
+                            "protein",
+                            "taxon:9606",
+                            "20200101",
+                            "UniProt",
+                            "",
+                            "",
+                        ]
+                    )
+                    + "\n"
+                )
+        return interpro, gaf
+
+    def test_repeats_of_a_part_are_left_out_by_default(self, inputs):
+        interpro, gaf = inputs
+        domains, _terms, n_universe, supra = compare.build_universe(
+            interpro, gaf, "manual"
+        )
+        assert n_universe == 5
+        assert domains["SSF1"] == {"P1", "P2"}
+        # SSF1,SSF2 is on exactly SSF1's proteins: not tested, not observed.
+        assert supra == {("SSF2", "SSF3"): {"P3", "P4"}}
+
+    def test_keep_matches_a_run_that_tested_them(self, inputs):
+        interpro, gaf = inputs
+        *_, supra = compare.build_universe(interpro, gaf, "manual", "keep")
+        assert supra == {
+            ("SSF1", "SSF2"): {"P1", "P2"},
+            ("SSF2", "SSF3"): {"P3", "P4"},
+        }
+
+    def test_the_universe_decides_what_is_a_repeat(self, inputs):
+        """P7 carries SSF1 without SSF2 but has no annotation, so it is not in
+        the universe and does not rescue SSF1,SSF2."""
+        interpro, gaf = inputs
+        *_, supra = compare.build_universe(interpro, gaf, "manual")
+        assert ("SSF1", "SSF2") not in supra

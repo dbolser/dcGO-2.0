@@ -15,7 +15,11 @@ from pathlib import Path
 
 import pytest
 
-from src.domain_annotation_parser import DomainAnnotation, ProteinDomainArchitecture
+from src.domain_annotation_parser import (
+    DomainAnnotation,
+    DomainAnnotationParser,
+    ProteinDomainArchitecture,
+)
 from src.surprise_score import (
     EmergenceEvidence,
     apply_fdr,
@@ -147,9 +151,9 @@ def score_all(driver, world, candidates):
             parts,
             carriers & annotated,
             architectures,
-            # This world's architectures are keyed by InterPro entry, which is
-            # what DomainAnnotationParser(domain_key="interpro") reports.
-            lambda annotation: annotation.interpro_id,
+            # This world's architectures are keyed by InterPro entry and
+            # combine every row, whatever its signature.
+            DomainAnnotationParser(domain_key="interpro", supra_source="all"),
         )
         results.append(score_candidate(evidence, overlap))
     return {r.feature: r for r in apply_fdr(results)}
@@ -189,6 +193,44 @@ class TestSurpriseRanking:
         # A and B each predict the term below its background rate; C does not.
         assert scored["A,B"].uninformative_constituents == 2
         assert scored["C,E"].uninformative_constituents == 0
+
+
+class TestRegionsFollowTheSourceRule:
+    """A part's regions are the rows the run formed the combination from."""
+
+    @pytest.fixture
+    def architectures(self, tmp_path):
+        # IPR_A: a ProSite profile row first (by start), over IPR_B's region,
+        # and a Pfam row elsewhere. IPR_B: one Pfam row.
+        path = tmp_path / "protein2ipr.dat"
+        path.write_text(
+            "P1\tIPR_A\tA\tPS50001\t200\t300\n"
+            "P1\tIPR_B\tB\tPF00002\t205\t295\n"
+            "P1\tIPR_A\tA\tPF00001\t400\t500\n"
+        )
+
+        def parse(supra_source):
+            parser = DomainAnnotationParser(supra_source=supra_source)
+            return parser, parser.parse_protein2ipr_file(path)
+
+        return parse
+
+    def test_pfam_source_locates_parts_by_their_pfam_rows(self, driver, architectures):
+        parser, archs = architectures("pfam")
+        overlap = driver.measure_region_overlap(
+            "IPR_A,IPR_B", ("IPR_A", "IPR_B"), {"P1"}, archs, parser
+        )
+        # IPR_A's Pfam row (400-500) is clear of IPR_B's (205-295); its
+        # profile row, which is not what the combination was built from, is
+        # not looked at.
+        assert overlap == 0.0
+
+    def test_all_source_looks_at_every_row(self, driver, architectures):
+        parser, archs = architectures("all")
+        overlap = driver.measure_region_overlap(
+            "IPR_A,IPR_B", ("IPR_A", "IPR_B"), {"P1"}, archs, parser
+        )
+        assert overlap == pytest.approx(1.0)
 
 
 class TestAssociationsFile:

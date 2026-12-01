@@ -116,6 +116,357 @@ class TestLadder:
             assert len(stages[method_a] ^ stages[method_b]) == 1
 
 
+# leaf and leaf2 under mid; other on its own. All BP.
+ANCESTORS = {
+    "GO:leaf": {"GO:mid", tb.BP_ROOT},
+    "GO:leaf2": {"GO:mid", tb.BP_ROOT},
+    "GO:mid": {tb.BP_ROOT},
+    "GO:other": {tb.BP_ROOT},
+}
+
+
+def _ancestors(term):
+    return ANCESTORS.get(term, set())
+
+
+class _Association:
+    """What ``src.hierarchy.propagate_via_ancestors`` reads off an association."""
+
+    def __init__(self, domain, go_term, p_value, q_value, hyper_score):
+        self.domain, self.go_term = domain, go_term
+        self.p_value, self.q_value, self.hyper_score = p_value, q_value, hyper_score
+
+
+def _write_pipeline_run(directory, associations):
+    """One run's two files, formatted as ``run_dcgo_human.py`` writes them, the
+    propagated one built by the pipeline's own True Path engine."""
+    from src.hierarchy import propagate_via_ancestors
+
+    directory.mkdir(parents=True, exist_ok=True)
+    with open(directory / "domain_go_associations_significant.tsv", "w") as f:
+        f.write("domain\tgo_term\tp_value\tadj_p_value\thyper_score\n")
+        for a in associations:
+            f.write(
+                f"{a.domain}\t{a.go_term}\t{a.p_value:.6e}\t{a.q_value:.6e}\t"
+                f"{a.hyper_score:.2f}\n"
+            )
+    with open(directory / "domain_go_annotations_propagated.tsv", "w") as f:
+        f.write(
+            "domain\tgo_term\tq_value\tassociation_score\tannotation_type\t"
+            "direct_source_term\n"
+        )
+        for ann in propagate_via_ancestors(associations, _ancestors):
+            f.write(
+                f"{ann.domain}\t{ann.go_term}\t{ann.q_value:.6e}\t"
+                f"{ann.association_score:.2f}\t{ann.annotation_type}\t"
+                f"{ann.direct_source_term}\n"
+            )
+
+
+# h-score and q-value disagree on purpose: D1's leaf has the best q but the
+# weakest h-score, so a transfer fed the wrong column gives another answer.
+RUN = [
+    _Association("D1", "GO:leaf", 1e-12, 1e-9, 2.004),
+    _Association("D1", "GO:leaf2", 1e-7, 1e-5, 12.3456),
+    _Association("D2", "GO:mid", 1e-6, 1e-4, 3.14159),
+    _Association("D2", "GO:other", 1e-5, 1e-3, 7.891),
+    _Association("D1,D2", "GO:leaf2", 1e-4, 5e-3, 20.005),
+]
+ARCHITECTURES = {"P1": ["D1", "D2", "D1,D2"], "P2": ["D1"], "P3": ["D2", "D2"]}
+
+
+def _benchmark_inputs():
+    return ab.BenchmarkInputs(
+        get_ancestors=_ancestors,
+        term_aspect={term: "BP" for term in ANCESTORS} | {tb.BP_ROOT: "BP"},
+        alt_id_map={},
+        replaced_by_map={},
+        t0_map={},
+        t1_exp_map={},
+        protein_domains=ARCHITECTURES,
+        cohort_proteins=set(ARCHITECTURES),
+        benchmark_all={},
+        benchmark={},
+        eval_proteins=set(ARCHITECTURES),
+        ic={},
+        term_freq={"GO:mid": 0.5},
+    )
+
+
+class TestTransferScore:
+    BY_NAME = {r.name: r for r in ab.LADDER}
+
+    def test_the_primary_score_is_the_h_score_in_both_files(self):
+        primary = ab.TRANSFER_SCORES[ab.PRIMARY_SCORE]
+        assert primary.name == "h-score"
+        assert primary.column(self.BY_NAME["supra"]) == "hyper_score"
+        assert primary.column(self.BY_NAME["supra_output"]) == "association_score"
+        # Both columns are ones the loader treats as the h-score.
+        assert {primary.associations, primary.propagated} == set(tb.H_SCORE_COLUMNS)
+
+    def test_the_sensitivity_score_is_neg_log10_q_in_both_files(self):
+        sensitivity = ab.TRANSFER_SCORES[ab.SENSITIVITY_SCORE]
+        assert sensitivity.name == "-log10(q)"
+        assert sensitivity.column(self.BY_NAME["supra"]) == "adj_p_value"
+        assert sensitivity.column(self.BY_NAME["supra_output"]) == "q_value"
+
+    def test_a_rung_loads_on_the_h_score_unless_told_otherwise(self, tmp_path):
+        _write_pipeline_run(tmp_path, RUN)
+        direct = tmp_path / "domain_go_associations_significant.tsv"
+        rung = self.BY_NAME["supra"]
+        assert ab.load_rung_scores(direct, rung)["D1"] == {
+            "GO:leaf": 2.0,
+            "GO:leaf2": 12.35,
+        }
+        assert ab.load_rung_scores(direct, rung, "q")["D1"] == pytest.approx(
+            {"GO:leaf": 9.0, "GO:leaf2": 5.0}
+        )
+
+    @pytest.mark.parametrize("score", sorted(ab.TRANSFER_SCORES))
+    def test_a_runs_two_files_transfer_identically(self, tmp_path, score):
+        # The propagated file is the profile the transfer derives from the
+        # significant table, so output propagation moves no protein score.
+        _write_pipeline_run(tmp_path, RUN)
+        predictions = [
+            tb.transfer_predictions_pscore(
+                ARCHITECTURES,
+                ab.load_rung_scores(
+                    ab.rung_prediction_file(tmp_path.parent, rung), rung, score
+                ),
+                _ancestors,
+            )
+            for rung in (
+                ab.Rung("direct", "", "", tmp_path.name, "associations", None),
+                ab.Rung("output", "", "", tmp_path.name, "propagated", None),
+            )
+        ]
+        assert predictions[0] == predictions[1]
+        assert set(predictions[0]) == set(ARCHITECTURES)
+
+
+class TestBuildMethods:
+    @pytest.fixture
+    def run_root(self, tmp_path):
+        for rung in ab.LADDER:
+            _write_pipeline_run(tmp_path / rung.run_dir, RUN)
+        return tmp_path
+
+    def test_every_rung_is_transferred_on_the_h_score(self, run_root):
+        methods, provenance, rung_scores = ab.build_methods(
+            run_root, _benchmark_inputs()
+        )
+        by_rung = {row["rung"]: row for row in provenance}
+        for rung in ab.LADDER:
+            column = "association_score" if rung.kind == "propagated" else "hyper_score"
+            assert by_rung[rung.name]["score"] == "h-score"
+            assert by_rung[rung.name]["score_column"] == column
+            # P2 carries D1 alone: leaf2 (h 12.35) leads leaf (h 2.00).
+            assert methods[rung.name]["P2"] == pytest.approx(
+                {"GO:leaf": 0.0, "GO:leaf2": 1.0, "GO:mid": 1.0}
+            )
+        # The permutation null shuffles the scores the rung was transferred on.
+        assert rung_scores["supra"]["D1"]["GO:leaf2"] == 12.35
+
+    def test_neg_log10_q_is_scored_beside_every_rung(self, run_root):
+        methods, provenance, _ = ab.build_methods(run_root, _benchmark_inputs())
+        by_rung = {row["rung"]: row for row in provenance}
+        assert set(methods) == (
+            {r.name for r in ab.LADDER}
+            | {f"{r.name}__q" for r in ab.LADDER}
+            | {"naive"}
+        )
+        for rung in ab.LADDER:
+            column = "q_value" if rung.kind == "propagated" else "adj_p_value"
+            assert by_rung[f"{rung.name}__q"]["score"] == "-log10(q)"
+            assert by_rung[f"{rung.name}__q"]["score_column"] == column
+            # On q the order within D1 flips: leaf (q 1e-9) leads leaf2 (1e-5).
+            assert methods[f"{rung.name}__q"]["P2"] == pytest.approx(
+                {"GO:leaf": 1.0, "GO:leaf2": 0.0, "GO:mid": 1.0}
+            )
+
+    def test_output_rungs_duplicate_their_parent_when_the_runs_agree(self, run_root):
+        methods, _, _ = ab.build_methods(run_root, _benchmark_inputs())
+        for output, parent in (
+            ("supra_output", "supra"),
+            ("supra_input_output", "supra_input"),
+            ("supra_relative_output", "supra_relative"),
+            ("full", "supra_input_relative"),
+        ):
+            assert methods[output] == methods[parent]
+            assert methods[f"{output}__q"] == methods[f"{parent}__q"]
+
+    def test_a_table_scored_on_q_alone_can_be_rebuilt(self, run_root):
+        methods, provenance, rung_scores = ab.build_methods(
+            run_root, _benchmark_inputs(), score="q"
+        )
+        assert set(methods) == {r.name for r in ab.LADDER} | {"naive"}
+        # The provenance table says so: the score, and the column of each
+        # rung's own file it was read from.
+        by_rung = {row["rung"]: row for row in provenance}
+        assert set(by_rung) == set(methods)
+        for rung in ab.LADDER:
+            column = "q_value" if rung.kind == "propagated" else "adj_p_value"
+            assert by_rung[rung.name]["score"] == "-log10(q)"
+            assert by_rung[rung.name]["score_column"] == column
+            assert by_rung[rung.name]["label"] == rung.label
+        assert methods["supra"]["P2"] == pytest.approx(
+            {"GO:leaf": 1.0, "GO:leaf2": 0.0, "GO:mid": 1.0}
+        )
+        # The permutation null shuffles -log10(q), not the h-score.
+        assert rung_scores["supra"]["D1"] == pytest.approx(
+            {"GO:leaf": 9.0, "GO:leaf2": 5.0}
+        )
+
+    def test_a_run_on_the_old_h_score_scale_is_refused(self, run_root):
+        legacy = [
+            _Association("D1", "GO:leaf", 1e-12, 1e-9, 100.0),
+            _Association("D1", "GO:leaf2", 1e-7, 1e-5, 70.0),
+        ]
+        _write_pipeline_run(run_root / "full", legacy)
+        with pytest.raises(ValueError, match="old 1-100 scale") as refusal:
+            ab.build_methods(run_root, _benchmark_inputs())
+        # The way out is an option every driver built on build_methods has,
+        # not temporal_benchmark.py's --score-column.
+        assert "--score q" in str(refusal.value)
+        assert "--score-column" not in str(refusal.value)
+        # Its q-values are still usable.
+        methods, _, _ = ab.build_methods(run_root, _benchmark_inputs(), score="q")
+        assert methods["full"]["P2"] == pytest.approx(
+            {"GO:leaf": 1.0, "GO:leaf2": 0.0, "GO:mid": 1.0}
+        )
+
+    def test_provenance_records_each_rungs_fdr_threshold(self, run_root):
+        for rung in ab.LADDER[:-1]:
+            _write_manifest(run_root, rung, fdr_threshold=0.001)
+        _, provenance, _ = ab.build_methods(run_root, _benchmark_inputs())
+        by_rung = {row["rung"]: row["fdr_threshold"] for row in provenance}
+        assert by_rung["single"] == by_rung["single__q"] == "0.001"
+        # "full" has no manifest: said, not left blank or guessed.
+        assert by_rung["full"] == by_rung["full__q"] == "not recorded"
+        assert by_rung["naive"] == "-"
+
+
+#: How run_dcgo_human.py forms supra-domains by default, as it records it. A
+#: manifest that records none of these was made the old way (contiguous
+#: windows over every entry) and is refused by the evaluator.
+SUPRA_DEFAULTS = {
+    "supra_mode": "bag",
+    "supra_source": "pfam",
+    "supra_duplicates": "drop",
+}
+
+
+def _write_manifest(root, rung, inputs=(), **params):
+    (root / rung.run_dir).mkdir(parents=True, exist_ok=True)
+    (root / rung.run_dir / "run_manifest_go.json").write_text(
+        json.dumps({"parameters": {**SUPRA_DEFAULTS, **params}, "inputs": list(inputs)})
+    )
+
+
+class TestTableScore:
+    """Which --score reproduces a metrics table is readable off the table."""
+
+    Q_ERA = ["single", "single__p", "supra", "supra__p", "full", "naive"]
+    TODAY = ["single", "single__q", "supra", "supra__q", "full", "full__q", "naive"]
+
+    def test_only_a_table_scored_on_the_h_score_has_q_rows(self):
+        assert ab.table_score(self.TODAY) == "h"
+        assert ab.table_score(self.Q_ERA) == "q"
+        # What --score q writes today: bare rung names, nothing beside them.
+        assert ab.table_score(["single", "supra", "full", "naive"]) == "q"
+
+    def test_build_methods_writes_the_layout_it_is_read_back_as(self, tmp_path):
+        for rung in ab.LADDER:
+            _write_pipeline_run(tmp_path / rung.run_dir, RUN)
+        for score in sorted(ab.TRANSFER_SCORES):
+            methods, _, _ = ab.build_methods(tmp_path, _benchmark_inputs(), score=score)
+            assert ab.table_score(methods) == score
+
+    def test_the_matching_score_is_no_problem(self):
+        table = Path("validation/ablation_metrics.tsv")
+        assert ab.score_choice_problem(self.Q_ERA, "q", table) is None
+        assert ab.score_choice_problem(self.TODAY, "h", table) is None
+
+    @pytest.mark.parametrize(
+        "methods, chosen, right", [(Q_ERA, "h", "q"), (TODAY, "q", "h")]
+    )
+    def test_the_wrong_score_names_the_option_and_the_right_value(
+        self, methods, chosen, right
+    ):
+        table = Path("validation/ablation_metrics.tsv")
+        problem = ab.score_choice_problem(methods, chosen, table)
+        assert problem is not None
+        assert str(table) in problem
+        assert problem.endswith(f"pass --score {right}")
+
+
+class TestFdrThresholds:
+    """Rungs cut at different FDR thresholds are not one ablation."""
+
+    def test_each_rungs_recorded_threshold_is_read(self, tmp_path):
+        single, supra, third = ab.LADDER[:3]
+        _write_manifest(tmp_path, single, fdr_threshold=0.01)
+        _write_manifest(tmp_path, supra)  # a manifest that records none
+        assert ab.recorded_fdr_thresholds(tmp_path, [single, supra, third]) == {
+            single.name: 0.01,
+            supra.name: None,
+            third.name: None,  # no manifest
+        }
+
+    def test_one_shared_threshold_is_no_problem(self):
+        assert ab.fdr_threshold_mismatches({"single": 0.01, "supra": 0.01}) == []
+        assert ab.fdr_threshold_mismatches({}) == []
+
+    def test_differing_thresholds_name_the_rungs_and_values(self):
+        problems = ab.fdr_threshold_mismatches(
+            {"single": 0.01, "supra": 0.01, "full": 0.001}
+        )
+        assert problems == [
+            "rungs were trained at different FDR thresholds: "
+            "0.001 (full); 0.01 (single, supra)"
+        ]
+
+    def test_thresholds_are_spelled_exactly(self, tmp_path):
+        # A six-significant-figure format printed these two as one value, in
+        # the refusal and in the provenance table alike.
+        near = {"single": 0.0123456789, "supra": 0.0123456788}
+        (problem,) = ab.fdr_threshold_mismatches(near)
+        assert "0.0123456788 (supra); 0.0123456789 (single)" in problem
+        for rung in ab.LADDER:
+            _write_pipeline_run(tmp_path / rung.run_dir, RUN)
+            _write_manifest(tmp_path, rung, fdr_threshold=0.0123456789)
+        _, provenance, _ = ab.build_methods(tmp_path, _benchmark_inputs())
+        assert {row["fdr_threshold"] for row in provenance} == {"0.0123456789", "-"}
+
+    def test_an_unrecorded_threshold_is_not_a_mismatch(self):
+        # As for every other setting a manifest does not record.
+        assert ab.fdr_threshold_mismatches({"single": 0.01, "supra": None}) == []
+
+    def test_the_evaluation_refuses_rungs_at_different_thresholds(self, tmp_path):
+        for rung in ab.LADDER:
+            _write_manifest(
+                tmp_path, rung, fdr_threshold=0.001 if rung.name == "full" else 0.01
+            )
+        problems = ab.run_setting_mismatches(tmp_path, ab.LADDER, {})
+        assert len(problems) == 1
+        assert "0.001 (full)" in problems[0]
+        assert "0.01 (single, supra, " in problems[0]
+
+    def test_rungs_at_one_threshold_pass(self, tmp_path):
+        for rung in ab.LADDER:
+            _write_manifest(tmp_path, rung, fdr_threshold=0.001)
+        assert ab.run_setting_mismatches(tmp_path, ab.LADDER, {}) == []
+
+
+class TestDocstring:
+    def test_supra_domains_are_described_as_the_mode_that_is_scored(self):
+        """The evaluator scores bag-mode runs only (SUPRA_MODE): unordered
+        combinations, not the contiguous windows of --supra-mode contiguous."""
+        assert ab.SUPRA_MODE == "bag"
+        assert "contiguous" not in ab.__doc__
+        assert "unordered combination" in ab.__doc__
+
+
 class TestSelectionStageCounts:
     def test_reports_the_input_stages(self):
         rows = {r["stage"]: r for r in _rows() if r["aspect"] == "-"}
@@ -213,6 +564,10 @@ class TestAssociationCount:
 
 class TestRunSettingMismatches:
     def _write(self, root, rung, inputs=(), **params):
+        """A run manifest of today; ``key=None`` leaves that parameter out."""
+        params = {
+            k: v for k, v in {**SUPRA_DEFAULTS, **params}.items() if v is not None
+        }
         (root / rung.run_dir).mkdir(parents=True, exist_ok=True)
         (root / rung.run_dir / "run_manifest_go.json").write_text(
             json.dumps({"parameters": params, "inputs": list(inputs)})
@@ -226,13 +581,64 @@ class TestRunSettingMismatches:
         ]
 
     def test_matching_runs_pass(self, tmp_path):
+        # An ssf run records the source in force there: all.
         for rung in ab.LADDER:
-            self._write(tmp_path, rung, evidence_filter="all", domain_key="ssf")
+            self._write(
+                tmp_path,
+                rung,
+                evidence_filter="all",
+                domain_key="ssf",
+                supra_source="all",
+            )
         expected = {"evidence_filter": "all", "domain_key": "ssf"}
         assert ab.run_setting_mismatches(tmp_path, ab.LADDER, expected) == []
 
+    def test_a_run_made_under_another_source_rule_is_refused(self, tmp_path):
+        # The evaluator gives a target protein the combinations its own
+        # --supra-source forms; they must be the ones training formed.
+        rung = ab.LADDER[0]
+        self._write(tmp_path, rung, domain_key="interpro", supra_source="all")
+        assert ab.run_setting_mismatches(tmp_path, [rung], {}) == [
+            f"{rung.name}: run supra_source=all, evaluator pfam"
+        ]
+        told = {"domain_key": "interpro", "supra_source": "all"}
+        assert ab.run_setting_mismatches(tmp_path, [rung], told) == []
+
+    def test_a_run_from_before_the_source_rule_is_an_all_run(self, tmp_path):
+        """The committed cells' rungs: supra_mode recorded, the source not.
+        Refused under the default, scored with --supra-source all."""
+        rung = ab.LADDER[0]
+        self._write(tmp_path, rung, supra_source=None, supra_duplicates=None)
+        assert ab.run_setting_mismatches(tmp_path, [rung], {}) == [
+            f"{rung.name}: run supra_source=all (not recorded: the run "
+            "predates the option), evaluator pfam"
+        ]
+        assert (
+            ab.run_setting_mismatches(tmp_path, [rung], {"supra_source": "all"}) == []
+        )
+
+    def test_a_run_from_before_supra_modes_was_contiguous(self, tmp_path):
+        """Not skipped as unrecorded: its keys are positional windows, which
+        the bag-mode architectures rebuilt here do not match."""
+        rung = ab.LADDER[0]
+        self._write(
+            tmp_path, rung, supra_mode=None, supra_source=None, supra_duplicates=None
+        )
+        problems = ab.run_setting_mismatches(tmp_path, [rung], {"supra_source": "all"})
+        assert problems == [
+            f"{rung.name}: run supra_mode=contiguous (not recorded: the run "
+            "predates the option), evaluator bag"
+        ]
+
+    def test_the_duplicate_rule_is_not_the_evaluators_business(self, tmp_path):
+        """Scoring looks a target protein's features up in the rung's table;
+        whether training tested the repeats does not change the lookup."""
+        rung = ab.LADDER[0]
+        self._write(tmp_path, rung, supra_duplicates="keep")
+        assert ab.run_setting_mismatches(tmp_path, [rung], {}) == []
+
     def test_evidence_filter_mismatch_is_reported(self, tmp_path):
-        # The bug this guards: an IEA-trained cell scored with a non-IEA cohort.
+        # The bug this guards: an IEA-trained cell scored with a manual-evidence cohort.
         rung = ab.LADDER[0]
         self._write(tmp_path, rung, evidence_filter="all", domain_key="interpro")
         problems = ab.run_setting_mismatches(

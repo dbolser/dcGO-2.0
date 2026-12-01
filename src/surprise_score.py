@@ -37,7 +37,12 @@ when the parts-only expectation is genuinely tiny.
 supporting proteins) largest pairwise overlap between the constituent domains'
 matched regions. Two redundant signatures for the same region (the classic
 "GPCR rhodopsin-like + 7TM" artefact) overlap almost completely and score ~0;
-genuinely separate domains score ~1.
+genuinely separate domains score ~1. A constituent is located among the rows
+the run formed the combination from
+(``DomainAnnotationParser.combination_rows``): its Pfam matches under the
+default ``--supra-source pfam``, every match under ``all``. Runs made with the
+default rarely overlap at all, since Pfam matches hardly do; the factor
+matters for ``--supra-source all`` runs.
 
 **3. Novelty** — how much of the prediction curators already record for the
 *constituent* domains, from a curated domain→term reference (InterPro2GO for
@@ -239,10 +244,12 @@ def locate_feature_regions(
 ) -> List[Tuple[int, int]]:
     """Matched regions of a domain combination on one protein.
 
-    Supra-domains are bags of distinct domains (``DomainAnnotationParser``
-    ``supra_mode="bag"``), so the parts carry no positional claim: each part is
-    located by its first occurrence in the protein's start-sorted domain list,
-    wherever that is. Returns one interval per part, or ``[]`` if any part is
+    ``domain_ids`` and ``intervals`` describe the protein's rows that
+    combinations are formed from (``DomainAnnotationParser.combination_rows``:
+    the Pfam-matched rows under ``supra_source="pfam"``). Supra-domains are
+    bags of distinct domains (``supra_mode="bag"``), so the parts carry no
+    positional claim: each part is located by its first occurrence in that
+    start-sorted list, wherever that is. Returns one interval per part, or ``[]`` if any part is
     absent (possible when the combination came from a different protein).
     """
     if not parts:

@@ -17,6 +17,7 @@ import pytest
 import run_dcgo_human
 from run_dcgo_human import build_ontology_paths, start_run_manifest
 from src.ontology_registry import ONTOLOGIES, get_ontology
+from src.run_manifest import H_SCORE_HYPERGEOMETRIC_Z
 
 
 @pytest.fixture
@@ -51,6 +52,8 @@ def make_args(tmp_path, **overrides):
         propagate_annotations=False,
         enable_supra_domains=True,
         supra_mode="bag",
+        supra_source="pfam",
+        supra_duplicates="drop",
         num_cores=4,
         batch_size=50000,
         output_dir=tmp_path / "out",
@@ -312,3 +315,160 @@ def test_overridden_inputs_are_hashed_without_the_species_url(
     assert by_role["gaf"]["sha256"] and by_role["domain_annotations"]["sha256"]
     assert data["parameters"]["gaf"] == str(fake_inputs["gaf"])
     assert data["parameters"]["interpro"] == str(interpro)
+
+
+class TestConfigurationNameIsRecorded:
+    """analysis.configuration names the mix of the three hierarchy stages."""
+
+    def test_the_no_flag_run_is_overall_test(self, tmp_path, fake_inputs):
+        _, data = run_manifest_json(tmp_path, fake_inputs)
+        assert data["analysis"]["configuration"] == "overall-test"
+
+    def test_all_three_stages_are_the_paper_model(self, tmp_path, fake_inputs):
+        _, data = run_manifest_json(
+            tmp_path,
+            fake_inputs,
+            propagate_annotations=True,
+            enable_relative_inference=True,
+            enable_true_path=True,
+        )
+        assert data["analysis"]["configuration"] == "paper-model"
+        # The name summarises the per-stage records; it does not replace them.
+        assert data["analysis"]["thresholds"]["input_annotations_propagated"] is True
+        assert data["analysis"]["ontology"]["relative_inference_enabled"] is True
+        assert data["analysis"]["ontology"]["true_path_enabled"] is True
+
+    def test_a_partial_mix_is_custom(self, tmp_path, fake_inputs):
+        _, data = run_manifest_json(
+            tmp_path,
+            fake_inputs,
+            enable_relative_inference=True,
+            enable_true_path=True,
+        )
+        assert data["analysis"]["configuration"] == "custom"
+
+    def test_the_ic_floor_does_not_change_the_name(self, tmp_path, fake_inputs):
+        _, data = run_manifest_json(tmp_path, fake_inputs, min_ic=1.0)
+        assert data["analysis"]["configuration"] == "overall-test"
+        assert data["analysis"]["thresholds"]["min_ic"] == 1.0
+
+
+class TestHScoreScaleIsRecorded:
+    """analysis.h_score says what the exported h-score columns hold."""
+
+    @pytest.mark.parametrize("ontology", ["go", "ec"])
+    def test_every_run_records_the_hypergeometric_z_score(
+        self, tmp_path, fake_inputs, ontology
+    ):
+        _, data = run_manifest_json(tmp_path, fake_inputs, ontology=ontology)
+        assert data["analysis"]["h_score"] == "hypergeometric_z"
+        assert data["analysis"]["h_score"] == H_SCORE_HYPERGEOMETRIC_Z
+
+    def test_it_is_not_a_parameter(self, tmp_path, fake_inputs):
+        """The reuse rule reads ``command`` and ``parameters``
+        (same_command, parameter_mismatches); the field is under ``analysis``
+        and adds nothing to either."""
+        _, data = run_manifest_json(tmp_path, fake_inputs)
+        assert "h_score" not in data["parameters"]
+
+
+class TestParsedCommandLinesReachTheManifest:
+    """From argv, through the real parser, to the manifest on disk."""
+
+    def _manifest_for(self, tmp_path, fake_inputs, argv):
+        interpro = tmp_path / "protein2ipr_human.dat.gz"
+        interpro.write_text("domains\n", encoding="utf-8")
+        args, _ = run_dcgo_human.parse_arguments(
+            ["--output-dir", str(tmp_path / "out"), *argv]
+        )
+        manifest = start_run_manifest(
+            args,
+            ontology_entry=get_ontology(args.ontology),
+            ontology_label=args.ontology,
+            ontology_paths=fake_inputs,
+            interpro_file=interpro,
+        )
+        return args, json.loads(manifest.path.read_text(encoding="utf-8"))
+
+    def test_supra_mode_defaults_to_bag_and_is_recorded(self, tmp_path, fake_inputs):
+        args, data = self._manifest_for(tmp_path, fake_inputs, [])
+        assert args.supra_mode == "bag"
+        assert data["parameters"]["supra_mode"] == "bag"
+        assert data["analysis"]["thresholds"]["supra_mode"] == "bag"
+        assert data["analysis"]["configuration"] == "overall-test"
+        assert data["parameters"]["paper_model"] is False
+
+    def test_a_chosen_supra_mode_is_recorded(self, tmp_path, fake_inputs):
+        _, data = self._manifest_for(
+            tmp_path, fake_inputs, ["--supra-mode", "contiguous"]
+        )
+        assert data["parameters"]["supra_mode"] == "contiguous"
+        assert data["analysis"]["thresholds"]["supra_mode"] == "contiguous"
+
+    def test_the_supra_source_and_duplicate_rules_default_and_are_recorded(
+        self, tmp_path, fake_inputs
+    ):
+        """Next to supra_mode, in both places a reader looks."""
+        args, data = self._manifest_for(tmp_path, fake_inputs, [])
+        assert (args.supra_source, args.supra_duplicates) == ("pfam", "drop")
+        for section in (data["parameters"], data["analysis"]["thresholds"]):
+            assert section["supra_source"] == "pfam"
+            assert section["supra_duplicates"] == "drop"
+
+    def test_the_previous_behaviour_is_recorded_when_asked_for(
+        self, tmp_path, fake_inputs
+    ):
+        _, data = self._manifest_for(
+            tmp_path,
+            fake_inputs,
+            ["--supra-source", "all", "--supra-duplicates", "keep"],
+        )
+        for section in (data["parameters"], data["analysis"]["thresholds"]):
+            assert section["supra_source"] == "all"
+            assert section["supra_duplicates"] == "keep"
+
+    @pytest.mark.parametrize("domain_key", ["ssf", "pfam"])
+    @pytest.mark.parametrize("asked", [[], ["--supra-source", "pfam"]])
+    def test_under_a_signature_key_the_source_in_force_is_recorded(
+        self, tmp_path, fake_inputs, domain_key, asked
+    ):
+        """The source rule does not apply there: every match takes part, and
+        that — not the option's default — is what the manifest says. The
+        duplicate rule applies under every key."""
+        args, data = self._manifest_for(
+            tmp_path, fake_inputs, ["--domain-key", domain_key, *asked]
+        )
+        assert args.supra_source == "all"
+        for section in (data["parameters"], data["analysis"]["thresholds"]):
+            assert section["supra_source"] == "all"
+            assert section["supra_duplicates"] == "drop"
+
+    def test_a_manifest_of_today_is_not_mistaken_for_an_older_run(
+        self, tmp_path, fake_inputs
+    ):
+        from src.run_manifest import parameter_mismatches
+
+        _, data = self._manifest_for(tmp_path, fake_inputs, [])
+        path = tmp_path / "out" / "run_manifest_go.json"
+        today = {
+            "supra_mode": "bag",
+            "supra_source": "pfam",
+            "supra_duplicates": "drop",
+        }
+        assert parameter_mismatches(path, today) == []
+        assert parameter_mismatches(path, {"supra_source": "all"}) == [
+            "run supra_source=pfam, evaluator all"
+        ]
+
+    def test_paper_model_records_the_name_and_the_effective_stage_flags(
+        self, tmp_path, fake_inputs
+    ):
+        """Readers of ``parameters`` see the stages, however they were spelled."""
+        _, data = self._manifest_for(tmp_path, fake_inputs, ["--paper-model"])
+        assert data["analysis"]["configuration"] == "paper-model"
+        params = data["parameters"]
+        assert params["paper_model"] is True
+        assert params["propagate_annotations"] is True
+        assert params["enable_relative_inference"] is True
+        assert params["enable_true_path"] is True
+        assert data["analysis"]["ontology"]["hierarchy_inputs"] == ["go_obo"]
