@@ -182,6 +182,18 @@ was worth more than any parameter ablation. They are **complementary**:
   InterPro2GO it raises association precision **0.218 → 0.253** (recall 0.63 →
   0.43, halving the set by pruning generic, parent-driven associations).
 
+  > **Retired evidence (2026-10-15); kept as history.** The 0.218 → 0.253
+  > gain was produced by `validation/apply_relative_inference.py`, a post-hoc
+  > filter that used the intersection of the parents' protein sets at alpha
+  > 0.05. That script is deleted. The pipeline's
+  > `--enable-relative-inference` is a different test (union of the parents,
+  > combined with the overall p-value before the correction), so the number
+  > says nothing about it, and no confidence interval or paired test was
+  > computed for the difference (`paper/EVIDENCE_LEDGER.md` rows B8 and B9,
+  > both retired). The pipeline option is measured by the ablation in
+  > `VALIDATION_PLAN.md` §4, where it lowers protein-level F_max in most
+  > cells. Do not cite 0.253.
+
 ## Caveats (not oversold)
 
 - MF's face-value gap to naive is real but an artifact of `protein binding`
@@ -208,14 +220,18 @@ uv run python scripts/download_data.py --goa-archive 205
 uv run python run_dcgo_human.py --gaf data/raw/goa_archive/goa_human.gaf.205.gz \
     --num-cores 32 --output-dir results_t0_2021
 
-# 3. Protein-centric temporal benchmark (t1 = current GOA)
+# 3. Protein-centric temporal benchmark (t1 = current GOA).
+#    --score-column p_value is the ranking the numbers above were made with
+#    (it was the default then). Without it the transfer now sums h-scores.
 uv run python validation/temporal_benchmark.py \
     --t0-gaf data/raw/goa_archive/goa_human.gaf.205.gz \
     --t1-gaf data/raw/goa_annotations/goa_human.gaf.gz \
     --predictions results_t0_2021/domain_go_associations_significant.tsv \
+    --score-column p_value \
     --min-ic 0 --min-ic 2 --min-ic 4 --min-ic 6
 
-# 4. Domain-centric eval — build the relative-filtered set, then compare both
+# 4. RETIRED, does not run: the script was deleted on 2026-10-15 (see the
+#    note below). Kept to show how the retired 0.218 → 0.253 was produced.
 uv run python validation/apply_relative_inference.py \
     --predictions results_t0_2021/domain_go_associations_significant.tsv \
     --t0-gaf data/raw/goa_archive/goa_human.gaf.205.gz \
@@ -231,3 +247,11 @@ uv run python validation/domain_centric_eval.py \
 > revision that has the script, `b1b4da3`
 > (`git show b1b4da3:validation/apply_relative_inference.py > /tmp/ari.py`, or
 > `git worktree add ../dcgo-b1b4da3 b1b4da3`).
+>
+> Note (2026-11-30): steps 2 and 3 at the current revision do not reproduce
+> the numbers on this page either. Since 2026-10-15 the pipeline builds
+> supra-domains as unordered combinations (`--supra-mode bag`), exports the
+> h-score as an unclipped z-score, and the transfer takes one score per
+> domain per term; the numbers above predate all three and were not
+> regenerated. Re-scoring this benchmark is listed in `TODO.md`, "Phase A
+> status (2026-11-30)".

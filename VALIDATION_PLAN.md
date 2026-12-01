@@ -147,6 +147,12 @@ the pipeline's `--enable-relative-inference`.) Remaining, in rough priority:
    *(The p-score protein-prediction path is deliberately **not** pursued: the
    deliverable is domain→term annotation, not protein-centric prediction.)*
 
+   *(Note, 2026-11-30: `TODO.md` P1 says the opposite, "Make the calibrated
+   p-score protein-prediction path reproducible". Both statements stand until
+   the owner chooses; the conflict is flagged in `TODO.md`. The p-score
+   transfer is in any case the scoring step of the pre-registered secondary
+   endpoint.)*
+
 3. **§4 ablation** — now that the yardstick is trusted, run the temporal benchmark
    per pipeline config (single-domain / +supra / +shrinkage / +TPR).
 4. ~~**§3 original-dcGO comparison**~~ — **done** (2026-08-04), see §3.1.
@@ -269,10 +275,20 @@ snapshots fetched via `scripts/download_data.py --goa-archive <version>`.
       misinformation. Both fixed before any number was quoted — the §0 lesson.)
 - [x] Score with the **CAFA protein-centric metric**: transfer predicted GO terms
       to each protein via its domains, then **F_max** over a threshold sweep,
-      plus **S_min** (marginal-IC weighted, IC from t0) and **AUPRC**. Rank by
-      −log10(p) — `hyper_score` saturates (37% at exactly 100) and collapses the
-      sweep. Default transfer is the **p-score** (Fang & Gough: sum of scores,
-      min-max normalised per protein); `--transfer max` for the simpler variant.
+      plus **S_min** (marginal-IC weighted, IC from t0) and **AUPRC**. The
+      results below ranked by −log10(p), because the `hyper_score` of the time
+      (a clipped transform of the p-value, `min(100, max(1, −10 log10 p))`)
+      put 37% of associations at exactly 100 and collapsed the sweep. Default
+      transfer is the **p-score** (Fang & Gough: sum of scores, min-max
+      normalised per protein); `--transfer max` for the simpler variant.
+      *Since then:* `hyper_score` has been the unclipped hypergeometric
+      z-score since 2026-10-15 and no longer saturates, and from 2026-11-30
+      the p-score sums it, as the paper's Eq. 1 does
+      (`temporal_benchmark.py` reads the h-score column unless
+      `--score-column` names another). The tables in this section were not
+      regenerated; the ranking they used is now selected with
+      `--score-column p_value`, and h-score numbers for this split would be
+      post hoc (§5, "Phase A decisions").
 - [x] Report separately for BP / MF / CC.
 - [x] Sweep an **information-content floor** (`--min-ic`) that excludes
       near-universal, low-IC terms from truth and all methods alike — the fair,
@@ -387,6 +403,17 @@ gap to naive — and two of them are *method*, not metric:
 | FDR threshold | < 1e-3 | < 0.01 | minor |
 | Score saturation | **explicitly noted**: FDR-based p-scores "collapse to FDR=0" for top hits → switched to h-score | we hit the same with `hyper_score` (37% at 100) → switched to −log10(p) | corroborates our fix |
 
+> **Status of this table at 2026-11-30.** The "Ours" column describes the
+> §2 run of 2026-07-09. Three rows have since changed. *Prediction transfer /
+> score:* the transfer is the per-target p-score, with one contribution per
+> domain per term since 2026-10-15 and summing h-scores since 2026-11-30.
+> *Score saturation:* the saturating score was our own clipped transform of
+> the p-value, not the paper's h-score; `hyper_score` is now the paper's
+> z-score, unclipped, so the switch to −log10(p) is no longer needed. *FDR
+> threshold:* decided 2026-11-30, 0.01 stays, with 1e-3 as a sensitivity
+> check not yet run (§5, "Phase A decisions"). The relative test and input
+> propagation exist as options; the default run still uses neither.
+
 **Method-piece experiment (2026-07-09, leak-free gate).** We restored both
 missing pieces and measured each (`apply_relative_inference.py` — retired
 2026-10-15, superseded by `--enable-relative-inference`;
@@ -425,6 +452,18 @@ quality — best seen in the **domain-centric** evaluation below, not protein-ce
 F_max. Recommended default: **p-score transfer** (now the default).
 
 ### Domain-centric evaluation — where the relative inference earns its keep
+
+> **Retired evidence (2026-10-15); kept as history.** The `+ relative
+> inference` row, the 0.218 → 0.253 precision gain and the conclusions drawn
+> from them in this subsection came from the post-hoc filter
+> `validation/apply_relative_inference.py` (intersection of the parents'
+> protein sets, alpha 0.05, applied after the correction). That script is
+> deleted. The pipeline's `--enable-relative-inference` is a different test
+> (union of the parents, combined with the overall p-value before the
+> correction), so these numbers are not evidence about it, and no confidence
+> interval or paired test was ever computed for the difference
+> (`paper/EVIDENCE_LEDGER.md` rows B8 and B9, both retired). The `base` row
+> is unaffected. The pipeline option is measured by the §4 ablation.
 
 `validation/domain_centric_eval.py` scores the **(domain, GO) associations
 directly** against InterPro2GO (propagated, shared single-domain space — the §1
@@ -556,6 +595,11 @@ varying in our data, so hold them fixed; only the GOA annotations move in time.
 associations, then transfer to each eval protein via its domains: a protein's
 predicted GO set = union over its domains of that domain's associations, scored
 by the max `hyper_score` (or min FDR) across contributing domains.
+*(This was the plan. As implemented, the default transfer is the p-score:
+each domain contributes its largest h-score for the term or the term's
+descendants, the contributions are summed over the protein's domains and
+supra-domains, and the sums are min-max scaled within the protein. `--transfer
+max` is the variant sketched here.)*
 
 **Score (protein-centric CAFA).** For a sweep of score thresholds τ, compute
 per-protein precision/recall against the eval set (propagated), average over
@@ -997,7 +1041,11 @@ over the three independent hierarchy stages on the supra-domain model:
 
 A separate `single` rung measures the effect of adding supra-domains. Every
 hierarchy combination is a complete pipeline run; no post-hoc legacy rung is
-constructed. Scores are `-log10(q)` for every primary comparison. Results cover
+constructed. Scores are `-log10(q)` for every primary comparison in the tables
+of this section. (From 2026-11-30 `validation/ablation.py` transfers every
+rung on the h-score and reports `-log10(q)` beside it as `<rung>__q`; that
+change was decided after these tables had been read. See §5, "Phase A
+decisions".) Results cover
 BP, MF and CC at IC floors 0, 2 and 4, with 1,000 paired protein bootstraps.
 The supra rung also uses 200 seeded domain-label permutations.
 
@@ -1223,7 +1271,12 @@ propagation, retired GO ids skip the relative test, so 28% of
 A training-side question for the non-input rungs; it does not touch the
 report's configurations.
 
-Regenerate (≈ 50 min on 8 × 2 cores, then ≈ 7 min on 9):
+Regenerate (≈ 50 min on 8 × 2 cores, then ≈ 7 min on 9). These are the
+commands that made the committed tables. The current checkout refuses them:
+the runs under `results/ablation-replacedby/` were trained before 2026-10-15
+(supra-domains from adjacent rows, h-score on the old 1–100 scale), and the
+evaluators now rebuild supra-domains as unordered combinations only. Run them
+from the revision the tables were committed at:
 
 ```bash
 uv run python validation/check_evaluator_cafaeval.py \
@@ -1264,7 +1317,9 @@ domain side (TODO.md P0). `scripts/run_t0_interpro_ablation.py` reruns the
 `ipr_manual` cell on InterPro 85.0 (2021-04-08, the last release before GOA
 205): it cuts a human subset of the archived `protein2ipr` selected by the t0
 *and* t1 GAFs, runs the nine recorded rung commands with `--gaf`/`--interpro`
-added, and evaluates into `validation/ablation_cells/ipr_manual_t0interpro/`.
+added, and evaluated into `validation/ablation_cells/ipr_manual_t0interpro/`
+(since 2026-11-30 its default destination is a new cell,
+`ipr_manual_t0interpro_v3`, and it refuses the committed ones).
 The evaluation keeps the committed cell's cohort (`--cohort-interpro`): a
 no-knowledge protein with no InterPro 85.0 domain is scored as a miss, not
 dropped, so the cell pays for coverage it lacked in 2021
@@ -1390,6 +1445,10 @@ only changes there are a comment in `config/settings.py` and the extract
 sidecar's `evidence_filter` field, which training does not read.
 
 ```bash
+# As run for the committed cells, from the revision their manifests record.
+# On the current checkout the first line trains a new cell under today's
+# supra-domain rule (default --eval-dir ipr_manual_t0interpro_v3), and the
+# runbook refuses the two committed cells as --eval-dir.
 uv run python scripts/run_t0_interpro_ablation.py               # t0 arm
 uv run python scripts/run_t0_interpro_ablation.py \
     --source data/raw/interpro_mappings/protein2ipr.dat.gz \
@@ -1408,6 +1467,41 @@ sidecars predate the marker's `evidence_filter` field: the extraction logs
 record `Evidence codes: ALL`. A runbook rerun would therefore cut the subsets
 and retrain again. The own-cohort sensitivity is the same command
 without `--cohort-interpro` and with `--n-permutations 0`.
+
+FDR sensitivity (added 2026-11-30; **not run yet**). The runbook takes
+`--fdr-threshold X` and then trains every rung at that threshold in its own
+directories, so the cell neither replaces the 0.01 cell nor resumes from it:
+
+```bash
+uv run python scripts/run_t0_interpro_ablation.py --fdr-threshold 1e-3 --dry-run   # print the commands
+uv run python scripts/run_t0_interpro_ablation.py --fdr-threshold 1e-3
+# trains in  results/ablation-t0interpro/ipr_manual_v3_fdr0.001
+# scores to  validation/ablation_cells/ipr_manual_t0interpro_v3_fdr0.001
+```
+
+The cell is a rerun and not a cut of the 0.01 files. Cutting a run's
+significant table at adjusted p ≤ 1e-3 gives exactly the 1e-3 table, for all
+nine rungs. Cutting the propagated file does not: its rows and q-values
+survive, but `association_score`, `annotation_type` and `direct_source_term`
+are merged over the whole significant set. On the 2026-10-16 runs, of the
+rows that survive the cut, `association_score` differs in 1.2–5.9% and
+`annotation_type` in 0.2–8.4%, across the four output-propagation rungs.
+The h-score transfer reads `association_score` for those rungs. The 0.01 cell
+it is compared with should come from the same code revision; which cell that
+is has not been chosen.
+
+Supra-domain rule (added 2026-11-30; **no cell rerun yet**). The runbook's
+rung commands name neither `--supra-source` nor `--supra-duplicates`, so a
+rerun trains every rung under today's defaults (combinations from
+Pfam-matched entries, exact repeats dropped; §5, "D2"). Rungs trained before
+are treated as stale and retrained in place. With no directories given the
+runbook trains in `results/ablation-t0interpro/ipr_manual_v3` and scores to
+`validation/ablation_cells/ipr_manual_t0interpro_v3`, a cell that does not
+exist yet. It refuses to score into a cell whose rungs were made under other
+supra-domain settings, which is every committed cell, and `--eval-arg` may
+not redirect the evaluator's `--run-dir` or `--output-dir`. To score an
+existing InterPro-key run as it was trained, pass `--supra-source all` to the
+evaluator.
 
 ## 5. Decisions to settle before writing the paper
 
@@ -1450,9 +1544,12 @@ per association in `validation/temporal_surprise_associations.tsv`.
       current `protein2ipr`, so this is annotation-temporal, not prospective.
 
 
-- [ ] **True Path Rule default.** The original dcGO makes TPR central; here it is
+- [x] **True Path Rule default.** The original dcGO makes TPR central; here it is
       opt-in. Decide: make it default (recommended, with `--disable-true-path`
       escape) or justify keeping it optional. Whatever is chosen, benchmark both.
+      *Decided 2026-11-30 (D3 below): the no-flag default stays as it is and is
+      named `overall-test`; the paper's three stages are selected together by
+      `--paper-model`. Both are rungs of the §4 ablation (`supra` and `full`).*
 - [ ] **Species scope.** Human-only reduces statistical power. State this as a
       deliberate scope choice, or extend to a multi-species run for the paper.
 - [ ] **Significance vs. effect size.** The human run does ~1.7 B domain×GO tests
@@ -1462,6 +1559,285 @@ per association in `validation/temporal_surprise_associations.tsv`.
       prints `0.0000` when `d=0` and `inf` when `b*c=0` — cosmetic artifacts of
       `a*d/(b*c)`, not the ranking signal (`hyper_score`/FDR are); consider a
       Haldane correction so the reported odds ratio is interpretable.
+
+### Phase A decisions (2026-11-30)
+
+`REVIEW_2026-10-15.md` §5 lists six method fixes ("Phase A"). Their state is
+in `TODO.md`, "Phase A status (2026-11-30)". The owner's decisions of
+2026-11-30, with the reason for each:
+
+- **D1, transfer score.** The protein-level p-score sums h-scores, as the
+  paper's Eq. 1 does, not −log10(q) or −log10(p). Every t0 ablation cell
+  committed before this date summed −log10(q), and the §2 table summed
+  −log10(p). The change was decided after those cells had been read, so every
+  number produced under it is post hoc and is to be reported as such. The two
+  committed cells whose runs carry the z-score h-score
+  (`ipr_manual_t0interpro_v2`, `ssf_manual_t0interpro`) were re-scored on
+  2026-11-30 into `ipr_manual_t0interpro_v2_hscore` and
+  `ssf_manual_t0interpro_hscore`: the h-score sum gives a slightly lower F_max
+  than −log10(q) (table in `TODO.md`, "Phase A status"). The runs behind the
+  other six cells and the top-level `validation/ablation_metrics.tsv` carry
+  the old 1–100 score, which the evaluator refuses.
+- **D2, overlapping InterPro entries in supra-domains.** Under the InterPro
+  key a combination is formed only from entries that a Pfam signature matches
+  on the protein, and a combination carried by exactly the proteins of one of
+  its own parts is not tested. Decided after the first measurements below;
+  the practice it follows, the other rules measured and what it loses are in
+  "D2: published practice, the rules compared, and the decision". Post hoc
+  with respect to the t0 cells already read; nothing has been rerun under it.
+- **D3, default run.** The no-flag default is kept and named. A configuration
+  name depends only on the three hierarchy stages: `overall-test` (none on:
+  the overall Fisher test alone), `paper-model` (input propagation, relative
+  test and output propagation, selected by `--paper-model`), `custom` (any
+  other mix). `--min-ic` is a reporting floor and is part of no name. The
+  no-flag run is not called "baseline", which in this document means the CAFA
+  naive predictor. Production-matrix cells keep their names: `<layer>_baseline`
+  is `overall-test`, `<layer>_paperparity` is `paper-model` plus `--min-ic 1`.
+  Ablation rungs: `supra` is `overall-test`, `single` is the same without
+  supra-domains, `full` is `paper-model`, and the other six are `custom`.
+- **D4, FDR.** 0.01 stays the threshold; 1e-3, the paper's value, is run as a
+  sensitivity check. Reason: the human-only universe is far smaller than the
+  paper's all-species one, so 1e-3 costs more power here; 0.01 was
+  pre-registered and every committed run uses it. The 1e-3 ablation cell has
+  not been run; the command is at the end of §4 ("FDR sensitivity"). (§3.1 already
+  reports the published-dcGO comparison at both thresholds.)
+- **D5, h-score scale.** `hyper_score` is the raw, unclipped hypergeometric
+  z-score of the 2013 methods paper (`docs/1471-2105-14-S3-S9.pdf`). The 2023
+  dcGO paper (`docs/EMS185259.pdf`, p. 3) describes its score as "rescaled
+  into the 1–100 range". We do not rescale: a bounded score is what saturated
+  before (our earlier clipped score put 37% of significant associations at
+  exactly 100), and the sum in the transfer needs an unbounded score.
+
+**D2: what was measured first (2026-11-30), before a rule was adopted.**
+
+The question: under the InterPro key, a "combination" is often two entries
+that describe the same stretch of the protein (a family entry and the domain
+inside it, or a domain and its homologous superfamily). The owner's
+direction: "InterPro has a hierarchy that we can use to select the canonical
+domain from any region."
+
+All figures are the human GO run in the `overall-test` configuration
+(378,154 combinations tested, 604,124 significant combination associations),
+rebuilt in scratch scripts that reproduce the committed run exactly, and
+recounted independently. Two entries "overlap" when their matches share more
+than half the shorter match, on most of the proteins that carry both.
+
+*What the hierarchy covers.* InterPro's tree file
+(`ParentChildTreeFile.txt`) links only Family to Family and Domain to Domain
+entries: 8,227 links in release 109.0, covering 10,980 of 54,190 entries
+(20.3%). It has no cross-type link in release 109.0, 85.0 or 69.0, and no
+Homologous-superfamily, Repeat or site entry is in it. The older cross-type
+relations (`contains`, `found_in`) exist in the 69.0 XML but were gone by
+85.0; the current "overlapping entries" relation is in InterPro's web API
+only, for the current release only.
+
+*How much of the problem that is.* 392,989 of the 604,124 significant
+combination associations (65.1%) contain an overlapping pair. Of the 623,575
+overlapping pairs inside them, by the relation between the two entries:
+
+| relation between the two entries | pairs | share |
+|---|---:|---:|
+| parent and child (or deeper) in the tree | 39,542 | 6.3% |
+| same tree, not ancestor and descendant | 2,476 | 0.4% |
+| Family with Domain | 161,771 | 25.9% |
+| Homologous superfamily with Domain | 140,804 | 22.6% |
+| Homologous superfamily with Family | 115,653 | 18.5% |
+| same type, not related in the tree | 50,850 | 8.2% |
+| a site or Repeat entry with anything | 112,479 | 18.0% |
+
+A second, separate finding: 539,078 of the 604,124 (89.2%) are on a
+combination carried by exactly the same proteins as one of its own parts, so
+the test repeats that part's test under another name. For 165,056 of those
+the repeated part overlaps nothing: the domain simply occurs only in that
+architecture in the human universe. The 604,124 rows hold 45,956 distinct
+(protein set, term) results.
+
+*Rules tried.* Each was re-run through the Fisher tests and the correction.
+"Left overlapping" and "repeat a part" are shares of the associations that
+remain.
+
+| rule | combinations tested | significant | left overlapping | repeat a part |
+|---|---:|---:|---:|---:|
+| as now | 378,154 | 604,124 | 65.1% | 89.2% |
+| no ancestor and descendant in one combination | 343,558 | 566,079 | 62.7% | 88.7% |
+| one entry per region from the tree, most specific kept | 297,908 | 438,621 | 62.2% | 86.4% |
+| one entry per region from the tree, most general kept | 237,612 | 463,581 | 61.9% | 88.1% |
+| no two entries that overlap on the protein, and no ancestor and descendant | 147,089 | 201,082 | 0 (by construction) | 76.9% |
+| drop combinations carried by exactly the proteins of a part | 26,245 | 70,661 | 27.8% | 0 |
+| the last two together | 22,941 | 50,741 | 0 (by construction) | 0 |
+
+What the table does not show:
+
+- The hierarchy on its own resolves about 6% of the overlap, because the
+  cross-type pairs are not in it. Keeping the most specific entry also loses
+  two of the three documented emergent examples (Rho-GAP + SH3 falls from 14
+  to 4 carrier proteins, SH3 + P-loop from 26 to 9; neither stays
+  significant). Keeping the most general entry keeps all three.
+- Dropping exact repeats loses nothing: all 45,956 distinct results are still
+  reported, by a single entry or by a surviving combination.
+- The positional rule is where results are lost: with the last rule, 10,648
+  of the 45,956 distinct results (23%) are no longer reported, and 43 of 342
+  previously surprise-ranked associations are lost. All three emergent
+  examples are kept.
+- The last rule does not leave a duplicate-free set. 42,146 of its 50,741
+  significant associations (83.1%) have an identical twin under another
+  combination name (same proteins, same term); there are 16,972 distinct
+  results. Summing h-scores (D1) still adds the same evidence once per name.
+- Inside the last rule the tree clause changes 41 combinations and 50
+  associations.
+- "0 (by construction)" means the rule only forms a combination on proteins
+  where its entries do not overlap. Measured the way the first table measures
+  overlap, 581 of the 50,741 (1.1%) still rest on a pair that overlaps on
+  most of the proteins carrying both.
+- Under the Pfam and SUPERFAMILY keys matches rarely overlap (0.4% and 8.0%
+  of significant combination associations), so there the reduction is almost
+  all exact repeats: Pfam 34,105 → 6,239 significant, SUPERFAMILY 5,551 →
+  3,017 under the last rule. The §3 comparison on combinations would move for
+  that reason.
+- Not measured: any of this under `paper-model`, or in the all-species
+  universe, where "carried by exactly the same proteins" will hold less
+  often.
+
+For the owner to decide: whether a rule based on match positions is
+acceptable in place of the hierarchy-based one asked for; whether to drop
+exact repeats; whether the loss of 23% of distinct results to the positional
+rule is acceptable; and what to do about the remaining identical twins before
+D1 is re-scored. Whatever is chosen is post hoc with respect to the t0 cells
+already read, and every committed combination count changes.
+
+**D2: published practice, the rules compared, and the decision (2026-11-30).**
+
+*What others do.* None of the sources checked builds domain combinations
+from raw InterPro entries. Each uses a vocabulary with one label per region:
+
+- Pfam matches only. This is the commonest practice and InterPro's own
+  definition of a protein's domain architecture (InterPro documentation,
+  "Domain architectures"; Paysan-Lafosse et al. 2023, "InterPro in 2022",
+  Nucleic Acids Res. 51:D418).
+- SCOP superfamilies. The original dcGO built combinations only at the
+  superfamily level (Fang & Gough 2013, Nucleic Acids Res., Table 1; the
+  published supra-domain table holds superfamily-level ids only).
+- Domain-type InterPro entries only: InterPro's 2015 tool for domain
+  architectures and UniProt-DAAC (Doğan et al. 2016).
+- Representative domains. Since release 98.0 InterPro flags a set of matches
+  that overlap one another by less than 30% of the shorter match. The flag is
+  not in `protein2ipr` and does not exist for release 85.0, the t0 release.
+- InterPro's parent/child tree links only Family to Family and Domain to
+  Domain entries, and accounts for 6.3% of the overlapping pairs (table
+  above).
+
+*The rules compared.* Same run and same frame as above (human GO,
+`overall-test`, InterPro 109.0, 18,867 proteins; each rule re-run through the
+Fisher tests and the correction; single-entry tests untouched). "Exact
+repeats dropped" means a combination carried by exactly the proteins of one
+of its own parts is not tested. "Distinct results" counts distinct (protein
+set, term) pairs among the significant combination associations. The last
+three columns are the documented emergent examples: Rho-GAP + SH3 →
+GO:0051963, SH3 + P-loop NTPase → GO:0099072, and ankyrin repeat + SAM →
+EC 2.4.2.30 (the last from the same rules on the human EC run), with the
+number of carrier proteins.
+
+| rule | combinations tested | significant | distinct results | Rho-GAP + SH3 | SH3 + P-loop | ankyrin + SAM |
+|---|---:|---:|---:|---|---|---|
+| as before: every entry, any position | 378,154 | 604,124 | 45,956 | kept (14) | kept (26) | kept (2) |
+| no two entries that overlap on the protein; exact repeats dropped | 22,982 | 50,780 | 16,990 | kept (14) | kept (26) | kept (2) |
+| Domain-type entries only; the same positional rule; exact repeats dropped | 4,987 | 11,316 | 6,271 | kept (14) | not formed | not formed |
+| representative domains, re-implemented on integrated signatures; exact repeats dropped | 6,130 | 9,035 | 6,561 | lost (1) | lost (4) | not formed |
+| **Pfam matches only; exact repeats dropped (adopted)** | 3,346 | 6,832 | 4,628 | kept (11) | not formed | kept (2) |
+
+The second row is the last row of the earlier table without its tree clause
+(22,941 and 50,741 with it). The representative-domain row re-implements
+InterPro's current selection (seven member databases) on the signatures
+integrated into entries, because the flag itself is not in `protein2ipr`.
+Adding the positional rule to the adopted rule changes little: 3,336
+combinations and 6,811 significant associations.
+
+*The decision.* The measuring agents recommended the positional rule (second
+row), which keeps all three examples. The owner chose Pfam matches only with
+exact repeats dropped (last row), because it is the published practice and
+InterPro's own definition. Stated precisely:
+
+1. *Pfam matches only.* Under `--domain-key interpro`, an entry takes part
+   in a combination on a protein only if a Pfam signature (accession starting
+   `PF`) matches it there. The combination is still named by its InterPro
+   entry ids. Single-entry tests are unchanged: every entry on a protein is a
+   single-domain feature, whatever signature matched it.
+2. *Exact repeats dropped.* Once the tested protein universe is fixed, a
+   combination is left out when it is carried by exactly the same proteins as
+   one of its own parts: one of its entries taken as a single-domain feature,
+   or, for a triple, one of its sub-pairs. It would have the same 2 × 2 table
+   as that part for every term, so no result is lost. This applies under
+   every domain key, and the Benjamini–Hochberg family for combinations is
+   sized by the combinations left.
+
+No positional test is added. The flags are `--supra-source {pfam,all}` and
+`--supra-duplicates {drop,keep}`; the defaults are the rule, and `all` with
+`keep` gives the combinations as before.
+
+*Effect in the pipeline.* Runs of 2026-12-01 on the working tree (not
+committed; no production cell was rerun). Every count equals the scratch
+measurement, and the significant combination associations are the same set,
+pair for pair.
+
+| run | proteins | combinations: formed → tested | significant: single | significant: combination |
+|---|---:|---|---:|---:|
+| human GO, before (`all`, `keep`) | 18,867 | 378,154 → 378,154 | 44,442 | 604,124 |
+| human GO, Pfam matches only (`pfam`, `keep`) | 18,867 | 21,644 → 21,644 | 44,442 | 34,397 |
+| human GO, exact repeats dropped only (`all`, `drop`) | 18,867 | 378,154 → 26,245 | 44,442 | 70,661 |
+| **human GO, the default (`pfam`, `drop`)** | 18,867 | 21,644 → 3,346 | 44,442 | 6,832 |
+| t0 training set (GOA 205 + InterPro 85.0), the default | 18,422 | 11,333 → 2,826 | 37,511 | 5,793 |
+| human GO, `--domain-key pfam` (repeat rule only) | 18,243 | 22,618 → 3,631 | 17,045 | 6,259 |
+| human GO, `--domain-key ssf` (repeat rule only) | 12,300 | 2,367 → 1,327 | 7,556 | 3,130 |
+| human EC, the default | 3,704 | 7,285 → 886 | 2,475 | 184 |
+| human GO, `paper-model` with `--min-ic 1`, the default | 18,867 | 21,644 → 3,346 | 30,307 | 3,063 |
+
+The "before" row is byte-identical to
+`results/production_2026-10-15/interpro/go_baseline`, and the single-entry
+rows of the default run are byte-identical to that run's single-entry rows.
+The default human GO run tests 373,060,062 hypotheses (22,767 features ×
+16,386 terms), 762,616 of them on co-occurring pairs. Under the Pfam and
+SUPERFAMILY keys the figures differ slightly from the "last rule" figures
+quoted above (6,239 and 3,017), which included the positional rule.
+
+*What the rule loses.*
+
+- Any combination that involves an entry with no Pfam signature. SH3 +
+  P-loop NTPase → GO:0099072 is the documented case: P-loop NTPase
+  (IPR027417) is a Homologous_superfamily entry whose 2,070 human rows are
+  all Gene3D or SUPERFAMILY matches, so no combination contains it. Before,
+  it was carried by 26 proteins, 4 with the term (p = 9.3 × 10⁻¹⁰). The term
+  is still reached by seven other combinations, for example SH3 + PDZ
+  (`IPR001452,IPR001478`, 14 proteins).
+- Carriers whose match to an entry is not a Pfam one. Rho-GAP + SH3 →
+  GO:0051963 is kept on 11 proteins instead of 14, 4 with the term in both
+  (p = 5.5 × 10⁻¹⁰, adjusted 1.2 × 10⁻⁵).
+- Of the 45,956 distinct (protein set, term) results behind the 604,124
+  earlier rows, 25,653 (55.8%) are still reported, by a single entry or by a
+  combination; of the 22,860 that no single-entry test reports, 2,557 are.
+  Counting a result as kept when the same term is reported on a protein set
+  sharing at least half its members (Jaccard ≥ 0.5), 93.5% are.
+
+*What remains.*
+
+- The same protein set under several labels. Two different combinations
+  carried by the same proteins are both tested: the 6,832 significant
+  combination associations are 4,628 distinct results (1.5 labels per
+  result, against 13 before). Ankyrin + SAM → EC 2.4.2.30 has two such twins
+  on the same 2 proteins. The h-score sum of D1 adds this evidence once per
+  label.
+- Residual overlap. 127 of the 6,832 (1.9%) contain a pair of entries whose
+  matches overlap on most of the proteins carrying both (any signature
+  counted); the surprise ranking's filter, which now looks at the Pfam
+  matches, removes 21.
+- A combination is counted only on proteins where every part is
+  Pfam-matched, while its parts' single-entry features cover every protein
+  with the entry. The surprise score's parts-only expectation therefore
+  compares the two on different protein sets.
+- Not measured: the all-species universe, and any vocabulary other than GO
+  and EC.
+- Not rerun: the t0 ablation cells, the 1e-3 sensitivity cell, the production
+  matrix, the surprise ranking, the §3 comparison and `results/final`
+  (`TODO.md`, "Phase A status (2026-11-30)").
 
 ---
 

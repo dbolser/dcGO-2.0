@@ -58,6 +58,14 @@ Defaults in force, none overridden: `--transfer pscore`, `--evidence-filter
 manual`, `--fdr-threshold 0.01`, `--seed 0`, 100 permutations, supra-domains on,
 True Path off, no minimum support.
 
+Note (2026-11-30): three defaults have changed since this run, so the
+commands above no longer reproduce its numbers at the current revision. The
+score ranked was −log10(p), then the default of `--score-column`; it is now
+the h-score, and `--score-column p_value` selects the old ranking.
+Supra-domains were windows of adjacent matches (`--supra-mode contiguous`
+today; the default is now `bag`). And `hyper_score` and the per-domain
+transfer were corrected on 2026-10-15 (`REVIEW_2026-10-15.md` §1.1–1.2).
+
 ## The trained model
 
 `results_mouse_t0_2021/domain_go_associations_significant.tsv` — 20,732

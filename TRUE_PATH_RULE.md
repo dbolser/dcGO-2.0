@@ -92,7 +92,9 @@ Columns:
 - `domain`: Domain or supra-domain identifier
 - `go_term`: GO term identifier
 - `q_value`: FDR-corrected p-value
-- `association_score`: Hypergeometric score (1-100)
+- `association_score`: Hypergeometric score (the h-score, an unbounded
+  z-score; for an ancestor term, the largest among the domain's significant
+  descendants). The values in the example above are illustrative
 - `annotation_type`: 'direct' or 'propagated'
 - `direct_source_term`: Original term that generated this annotation
 

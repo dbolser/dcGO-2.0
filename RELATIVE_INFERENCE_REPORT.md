@@ -3,6 +3,35 @@
 *Pre-publication report, revised 2026-10-06. Prepared for discussion with the
 original dcGO authors before any of this is written up for submission.*
 
+> **Status at 2026-11-30: this report describes the runs of 2026-10-05 to
+> 2026-10-07 and has not been regenerated.** Three parts of the method it
+> describes were corrected on 2026-10-15, after `REVIEW_2026-10-15.md`, and
+> a fourth was decided on 2026-11-30:
+>
+> - **h-score** (§2, step 4). In these runs the exported score was a clipped
+>   transform of the p-value, `min(100, max(1, −10 log10 p))`, not the
+>   published h-score. It is now the published one: the hypergeometric
+>   z-score, the smaller of the overall and relative scores, unscaled.
+> - **Supra-domains.** These runs joined adjacent rows of the InterPro file
+>   ("contiguous"). Combinations are now any two or three distinct domains
+>   on one protein.
+> - **Protein-level transfer** (§3.2, step 3). In these runs every
+>   significant association of a domain added its score to the term and to
+>   each ancestor, so a domain with several specific associations under one
+>   general term counted several times for it, and the score summed was
+>   −log10 of the adjusted p-value. Now each domain contributes one score
+>   per term (the largest among its descendants of that term), and since
+>   2026-11-30 the score summed is the h-score, as in the paper's Eq. 1.
+> - **Training evidence.** "Manual (non-IEA)" in these runs still included
+>   the `ND` placeholder annotations; the filter now excludes them. It also
+>   leaves out the high-throughput codes (HTP, HDA, HMP, HGI, HEP), then and
+>   now.
+>
+> The numbers below are therefore those of the earlier method. The
+> comparison on the corrected method is the t0 ablation in
+> `VALIDATION_PLAN.md` §4; its re-score with the h-score transfer is open
+> (`TODO.md`, "Phase A status (2026-11-30)").
+
 ---
 
 ## Executive summary
@@ -272,7 +301,10 @@ supra-domains, hand it every term they are associated with, score each
 term by the published dcGO Predictor **p-score** — contributions from the
 protein's domains are summed, propagated up the DAG, then min-max scaled
 to [0, 1] within the protein. Only the association table differs between
-configurations; this transfer step is identical for all four.
+configurations; this transfer step is identical for all four. (As run for
+this report the contribution was −log10 of the adjusted p-value and every
+association of a domain was added to each ancestor; both have since changed.
+See the status note at the top.)
 
 **Step 4 — turning scores into numbers.** Sweep a cutoff τ from 0 to 1
 over the prediction scores. At each τ compute, per protein, sensitivity

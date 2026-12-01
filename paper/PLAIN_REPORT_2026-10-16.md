@@ -20,12 +20,12 @@ dcGO-2.0 is our rebuild of that method on today's databases.
 - **Which jobs each protein has.** From the GO annotation database for human proteins. We only use jobs that a human curator wrote down, not ones a computer guessed.
 - **The dictionary itself.** The GO file, which also says which terms are more general versions of which others ("ATP binding" is a kind of "nucleotide binding").
 
-The numbers below are for the training set used in the test of section 6: one species (human), GO annotations as of April 2021 (GOA release 205, curator-made only, so no IEA or ND codes) and InterPro release 85.0 from the same month. A protein enters the statistics only if it has at least one domain *and* at least one job, so the final universe is smaller than either input file.
+The numbers below are for the training set used in the test of section 6: one species (human), GO annotations as of April 2021 (GOA release 205, curator-made only: no IEA or ND codes, and no high-throughput codes either; see the correction under the table) and InterPro release 85.0 from the same month. A protein enters the statistics only if it has at least one domain *and* at least one job, so the final universe is smaller than either input file.
 
 | Data type | Count | Source |
 |---|---|---|
 | Species | 1 (human) | UniProt |
-| Proteins with at least one curated GO job | 18,713 | GOA release 205 (April 2021) |
+| Proteins with at least one curated GO job | 18,629 | GOA release 205 (April 2021) |
 | Proteins with at least one InterPro domain | 19,394 | InterPro 85.0 (April 2021), human subset |
 | Proteins in the final universe (both) | 18,422 | intersection |
 | Distinct InterPro domain entries | 17,061 | InterPro 85.0 |
@@ -33,6 +33,8 @@ The numbers below are for the training set used in the test of section 6: one sp
 | Distinct GO terms used | 16,059 | GOA release 205 |
 | Protein-to-GO annotations | 220,978 protein–term pairs (542,872 evidence rows) | GOA release 205 |
 | GO dictionary | 2026-06-15 release of go-basic.obo | Gene Ontology |
+
+*Correction, 2026-11-30.* The filter the pipeline trains with (`manual`) leaves out the high-throughput evidence codes (HTP, HDA, HMP, HGI, HEP) as well as IEA and ND. This table first gave 18,713 proteins with a curated job; that figure, and the 16,059 terms and 220,978 protein–term pairs still shown above, were counted with the high-throughput codes kept in. With the pipeline's own filter the figures are 18,629 proteins (now in the table; `validation/ablation_cells/ipr_manual_t0interpro_v2/ablation_selection_counts.tsv`), 16,057 terms and 215,016 pairs (recounted from the GOA file with the pipeline's parser; not in a committed table). The 542,872 evidence rows and the two InterPro file counts have not been recounted. The final universe of 18,422 proteins is the pipeline's own count (the manifests committed with that cell). Whether leaving out high-throughput evidence is intended is an open question for the project owner.
 
 The full production run (section 8) uses the current releases instead: GOA and InterPro as downloaded in July 2026.
 
@@ -46,6 +48,8 @@ Each kept association gets a strength score called the **h-score**, which measur
 
 To guess the jobs of a new protein, we add up the h-scores of all its bricks for each job, then rescale within that protein so its best guess scores 1 and its worst scores 0. This is the **p-score**.
 
+*Correction, 2026-11-30.* That is what the original method does, but it is not what produced the numbers in section 7. For those, the quantity added up was a transformed p-value of each association (minus the logarithm of its corrected p-value), not its h-score. The evaluation code now adds up h-scores. Section 7 has not been recomputed, and because the switch was made after these results had been read, the recomputed numbers will have to be reported as an after-the-fact change.
+
 ## 5. What we fixed this week
 
 A review of our code against the 2013 paper found three real mistakes.
@@ -53,6 +57,8 @@ A review of our code against the 2013 paper found three real mistakes.
 1. **The h-score was the wrong formula.** We had used a transformed p-value that maxes out, so 37% of associations shared the top score. Now it is the paper's formula.
 2. **The p-score double-counted.** When a brick had several specific associations under one general term, each one was added to the general term. Now each brick contributes once per term.
 3. **Brick combinations were built wrongly.** We joined neighbouring database rows, but InterPro lists overlapping entries for the same region, so 40% of our "combinations" were the same brick listed twice. Now each protein is treated as a bag of distinct bricks and we test every pair and triple.
+
+*Correction, 2026-11-30.* Point 3 fixed one fault and left a larger one. The bag of distinct bricks stopped a brick being paired with itself. But InterPro often gives one stretch of a protein several different entries (a family, the domain inside it, the fold it belongs to), and those still paired up as if they were separate bricks. In the production human GO run with the plain test alone, 65% of the 604,124 significant combination results paired two entries that mostly cover the same stretch, and 89% sat on exactly the same proteins as one of their own parts, so they repeated a result already in the list. Two rules now apply. A combination is built only from entries that Pfam (one of the databases inside InterPro) matches on that protein, which is how InterPro itself defines a protein's domain architecture. And a combination found on exactly the same proteins as one of its own parts is not tested. The same run then tests 3,346 combinations instead of 378,154 and gives 6,832 significant combination results; the 44,442 results for single bricks do not change. The cost is that an entry with no Pfam match can never be part of a combination. The combination results in sections 7 and 8 were made before this change and have not been recomputed. Because the change came after those results had been read, the recomputed numbers will have to be reported as an after-the-fact change.
 
 ## 6. The test: predict the future
 
@@ -85,7 +91,7 @@ We also compare with a "naive" predictor that guesses the most common jobs for e
 
 The two scores disagree about the relative test. The association-level score favours keeping it, because a larger share of its predictions has since been curated. The protein-level score says drop it, because you find more. Neither is wrong. Which matters more depends on what the predictions are for: if each one will be checked by an expensive experiment, reliability wins; if they feed a cheap downstream screen, coverage wins.
 
-We ran the full production set (34 ontologies, three ways of naming bricks) with the relative test on, matching the original method. Switching it off is one flag.
+We ran the full production set (34 ontologies, three ways of naming bricks) both ways: once with the plain test alone, and, for every ontology that has a hierarchy, once more as the original method's full model (ancestor terms added beforehand, the relative test, and ancestor terms added to the results), with a floor that drops near-universal terms. Since 2026-11-30 the two have names, `overall-test` and `paper-model`, and one flag (`--paper-model`) selects the second.
 
 ## 9. Sources
 

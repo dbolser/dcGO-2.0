@@ -32,6 +32,258 @@ it is not split into BP and MF, and no rule says which rung wins if BP and MF
 disagree. Settle both, and record why, before this rule picks the
 production configuration.
 
+*Gap noted 2026-11-30, after the t0 cells were committed (so not part of the
+pre-registration, and the text above is left as written):* "transfer =
+p-score as corrected" does not say which score is summed. Every t0 cell
+committed so far summed −log10 of the adjusted p-value (q). The paper's
+p-score (Fang & Gough 2013, Eq. 1) sums h-scores, and from 2026-11-30 the
+evaluation code does the same. That choice was made after the t0 cells had
+been read, so every number produced with the h-score transfer is post hoc
+with respect to them and must be reported as such. The evaluator keeps the
+−log10(q) score beside it (`<rung>__q` rows) so the effect of the change is
+visible.
+
+*Gap noted 2026-11-30, same status:* "evidence filter `manual` (no IEA, no
+ND)" understates what the filter removes. `manual` is an allow-list
+(`src/goa_parser.py`) and also leaves out the high-throughput codes HTP, HDA,
+HMP, HGI and HEP. Every committed cell trained with `manual` was trained that
+way. Whether
+excluding the high-throughput codes is intended is the owner's call (see
+Phase A status, item 5).
+
+*Gap noted 2026-11-30, same status:* "bag-of-domains supra-domains" is all
+the text above fixes about how a supra-domain is built. On 2026-11-30 the
+definition changed (Phase A status, item 3): under the InterPro key a
+combination is formed only from entries matched by a Pfam signature on the
+protein, and a combination carried by exactly the proteins of one of its own
+parts is no longer tested. The change was made after the t0 cells had been
+read, so every number that counts or scores supra-domains under it is post
+hoc with respect to them and must be reported as such. That covers the
+supra-domain part of the primary endpoint (temporal enrichment) and the
+secondary endpoint for every rung with supra-domains. Single-domain
+associations are not affected: the single-entry rows of a run are identical
+under the old and the new rule.
+
+## Phase A status (2026-11-30)
+
+The six items of `REVIEW_2026-10-15.md` §5 "Phase A — fix the method", with
+the owner's decisions of 2026-11-30 (D1–D5). Measurements behind item 3 are
+in `VALIDATION_PLAN.md` §5.
+
+1. **h-score — done (2026-10-15), scale decided (D5).** `hyper_score` is the
+   hypergeometric z-score, (observed − expected) / standard deviation, the
+   smaller of the overall and the relative score. It is exported raw and
+   unclipped, as the 2013 methods paper defines it
+   (`docs/1471-2105-14-S3-S9.pdf`). The review's "rescale 1–100" clause is
+   decided against. The 2023 dcGO paper (`docs/EMS185259.pdf`, p. 3) describes
+   its score as "rescaled into the 1–100 range"; we do not rescale because a
+   bounded score is what saturated before, and because the transfer sums
+   h-scores, which needs an unbounded score. `p_value` is exported alongside.
+2. **p-score transfer — structure done (2026-10-15), score decided (D1).**
+   Each domain contributes one score per term (the maximum over its
+   significant descendants of that term); contributions are summed across the
+   protein's domains and supra-domains and min-max scaled within the protein.
+   D1: the summed score is the h-score, not −log10(q) or −log10(p). Code
+   changed 2026-11-30 (`validation/temporal_benchmark.py`,
+   `validation/ablation.py`). Post hoc; see the gap note above.
+3. **Supra-domain construction — decided (D2) and implemented 2026-11-30;
+   nothing rerun yet.** Done 2026-10-15: a combination is any 2 or 3 distinct
+   domain ids on one protein (`--supra-mode bag`, the default), so a domain
+   can no longer be paired with itself; position is not used, so no gap rule
+   applies; the mode is recorded in the manifest
+   (`analysis.thresholds.supra_mode`). Decided 2026-11-30 (D2), for
+   combinations of InterPro entries that describe the same region:
+   - *Pfam matches only.* Under `--domain-key interpro` an entry takes part in
+     a combination on a protein only if a Pfam signature matches it there.
+     The combination is still named by its InterPro entry ids, and
+     single-entry tests are unchanged (every entry on a protein is tested,
+     whatever signature matched it).
+   - *Exact repeats dropped.* A combination carried by exactly the same
+     proteins as one of its own parts (one of its entries tested alone or,
+     for a triple, one of its sub-pairs) is not tested, under every domain
+     key. It would have that part's 2 × 2 table for every term.
+
+   No positional (overlap) test is added. Flags: `--supra-source {pfam,all}`
+   (default `pfam`; does not apply under `--domain-key ssf` or `pfam`, where
+   the run is recorded as `all`) and `--supra-duplicates {drop,keep}` (default
+   `drop`). `--supra-source all --supra-duplicates keep` gives the
+   combinations as they were before. Both settings are in the manifest
+   (`parameters` and `analysis.thresholds`), with the counts in `summary`
+   (`supra_domains_generated`, `supra_domains_dropped_as_repeats`,
+   `supra_domains_tested`).
+
+   Effect on the human GO `overall-test` run (InterPro 109.0, 18,867
+   proteins), from pipeline runs of 2026-12-01 on the uncommitted working
+   tree, which reproduce the scratch measurements exactly (outputs, manifests
+   and logs kept in the git-ignored `results/phase-a-2026-11-30-verify/`):
+
+   | setting | combinations tested | significant combination associations |
+   |---|---:|---:|
+   | before (`--supra-source all --supra-duplicates keep`) | 378,154 | 604,124 |
+   | Pfam matches only (`--supra-duplicates keep`) | 21,644 | 34,397 |
+   | Pfam matches only, exact repeats dropped (the default) | 3,346 | 6,832 |
+
+   The "before" row is byte-identical to
+   `results/production_2026-10-15/interpro/go_baseline`. Single-entry
+   significant associations are 44,442 in all three, with identical rows. On
+   the t0 training set (GOA 205 + InterPro 85.0, 18,422 proteins) the default
+   now tests 2,826 combinations and reports 5,793 significant combination
+   associations beside 37,511 single-entry ones. What the rule loses, the
+   other rules measured and the sources are in `VALIDATION_PLAN.md` §5. Post
+   hoc; see the gap note above.
+4. **Default run and FDR — decided (D3, D4).**
+   - D3: the no-flag default stays, and now has a name. A run's configuration
+     name depends only on the three hierarchy stages: `overall-test` (none
+     on: the overall Fisher test alone, the no-flag run), `paper-model` (all
+     three on: `--propagate-annotations`, `--enable-relative-inference`,
+     `--enable-true-path`; selected together by the new `--paper-model`),
+     `custom` (any other mix). `--min-ic` is a separate reporting floor and
+     is part of no name. The name is in `--help`, the run log and the
+     manifest (`analysis.configuration`). The no-flag run is not called
+     "baseline": the validation documents use that word for the CAFA naive
+     predictor. Production-matrix cell suffixes are unchanged: `baseline` is
+     the `overall-test` configuration, `paperparity` is `paper-model` plus
+     `--min-ic 1`. Ablation rungs: `supra` is `overall-test` (`single` is the
+     same without supra-domains), `full` is `paper-model`.
+   - D4: FDR 0.01 stays the threshold; 1e-3 (the paper's value) is a
+     sensitivity check. Reason: the human-only universe is far smaller than
+     the paper's all-species one, so 1e-3 costs more power here; 0.01 was
+     pre-registered and every committed run uses it. **The 1e-3 ablation
+     sensitivity has not been run.** The command is
+     `uv run python scripts/run_t0_interpro_ablation.py --fdr-threshold 1e-3`
+     (add `--dry-run` to print the commands only); it trains and scores a
+     separate cell, `validation/ablation_cells/ipr_manual_t0interpro_v3_fdr0.001`.
+5. **`ND` dropped from the `manual` evidence filter — done (2026-10-15).**
+   Found on 2026-11-30: the filter also leaves out the high-throughput codes
+   (HTP, HDA, HMP, HGI, HEP). On GOA release 205 that is 18,629 annotated
+   proteins with the filter as it is, against 18,713 if those codes were
+   kept. **Owner's call: is excluding high-throughput evidence intended?**
+6. **`validation/apply_relative_inference.py` and ledger rows B8/B9 retired —
+   done (2026-10-15).**
+
+Still open for Phase A:
+
+- [ ] **Rerun everything that counts or scores supra-domains under the rule
+  of 2026-11-30 (item 3). None of the following has been rerun**, so every
+  committed combination count, and every score that includes supra-domains,
+  is from the earlier definition:
+  - the t0 ablation cells (`scripts/run_t0_interpro_ablation.py`). With no
+    directories given it trains a new cell in
+    `results/ablation-t0interpro/ipr_manual_v3` and scores to
+    `validation/ablation_cells/ipr_manual_t0interpro_v3`; it refuses the
+    committed cells as `--eval-dir`, and with the old `--run-dir` its
+    `--dry-run` marks all nine rungs of
+    `results/ablation-t0ipr-2026-10-15/ipr_manual` stale;
+  - the 1e-3 FDR sensitivity cell (item 4), from the same code revision as
+    the 0.01 cell it is compared with;
+  - the production matrix (`scripts/run_production_matrix.py`): all 63 cells
+    in each of the `interpro`, `ssf` and `pfam` roots of
+    `results/production_2026-10-15/` are reported STALE (neither reused nor
+    overwritten), so the rerun needs a new `--output-root`;
+  - the surprise ranking, and the tables of `SURPRISE_SCORE.md`;
+  - the §3 comparison with the published dcGO on combinations (under the
+    SUPERFAMILY key only the repeat rule applies);
+  - `results/final` (`scripts/build_domain2ontology.py`, which does not
+    record which supra-domain rule a cell was made under).
+
+  Until then an existing run is scored by passing `--supra-source all` to the
+  evaluator (`--supra-duplicates keep` for
+  `validation/compare_original_dcgo.py`); without it the evaluators stop with
+  a settings mismatch. Spelling out `--supra-source all --supra-duplicates
+  keep` reproduces an old run's output but does not make the drivers reuse an
+  old cell, because they also compare the recorded command line. Like D1, the
+  rule is post hoc with respect to the t0 cells already read.
+- [ ] **The same protein set under several labels (recorded limitation, not
+  addressed).** The repeat rule removes a combination that repeats one of its
+  *own* parts. Two different combinations carried by the same proteins are
+  both kept and both tested. On the human GO `overall-test` run under the new
+  default, the 6,832 significant combination associations are 4,628 distinct
+  (protein set, term) results (counted in the scratch measurement; the
+  pipeline run gives the identical 6,832 pairs). Example from the EC run:
+  ankyrin repeat + SAM (`IPR001660,IPR002110`) → EC 2.4.2.30 on 2 proteins,
+  and two other pairs on the same 2 proteins give the same term
+  (`IPR001660,IPR012317`, `IPR002110,IPR012317`). The protein-level transfer
+  (item 2) sums h-scores, so it adds this evidence once per label. Separately,
+  with no positional test, a few Pfam-matched entries still overlap: the
+  surprise ranking's overlap filter removes 21 of the 6,832.
+- [x] **Re-scored the two post-fix t0 ablation cells on the h-score
+  (2026-11-30).** `validation/ablation_cells/ipr_manual_t0interpro_v2_hscore`
+  and `ssf_manual_t0interpro_hscore`: the rungs of `ipr_manual_t0interpro_v2`
+  and `ssf_manual_t0interpro`, 1,000 bootstrap replicates, each rung scored on
+  the h-score and on −log10(q) (the `<rung>__q` rows, which reproduce the
+  committed cells exactly). Paired difference, h-score minus −log10(q), over
+  the 81 comparisons of a cell (9 rungs × 3 aspects × 3 information-content
+  floors); "significantly" means the 95% bootstrap interval excludes zero:
+
+  | cell | metric | lower with the h-score | significantly lower | significantly higher | mean difference |
+  |---|---|---:|---:|---:|---:|
+  | InterPro key | F_max | 57 of 81 | 23 | 0 | −0.008 |
+  | InterPro key | area under the precision–recall curve | 76 of 81 | 44 | 2 | −0.008 |
+  | SUPERFAMILY key | F_max | 55 of 81 | 14 | 4 | −0.006 |
+  | SUPERFAMILY key | area under the precision–recall curve | 55 of 81 | 29 | 2 | −0.009 |
+
+  So the h-score sum does slightly worse than −log10(q) as a transfer score on
+  these cells. Both were trained before the supra-domain rule of 2026-11-30,
+  so they describe the earlier combinations (for the InterPro cell the
+  evaluator needs `--supra-source all`); the cells retrained under the rule
+  carry both scores again.
+- [ ] **Decide what to do with the cells that cannot be re-scored.** The runs
+  behind the other six committed cells, and behind the top-level
+  `validation/ablation_metrics.tsv`, still carry the old 1–100 score, which
+  the evaluator refuses. Rerun them, or keep them as −log10(q)-only
+  historical cells.
+- [ ] **Re-score the §2 table** (`validation/temporal_benchmark_metrics.tsv`).
+  It was produced on −log10(p), the old default of
+  `validation/temporal_benchmark.py`; the default is now the h-score.
+- [ ] **Run the 1e-3 FDR sensitivity cell** (command in item 4), and choose
+  the 0.01 cell it is compared with: both should come from the same code
+  revision.
+- [ ] **The primary-endpoint tables of the two committed t0 cells predate the
+  2026-11-13 retired-id fix, and the result they showed does not survive it.**
+  `ablation_domain_centric.tsv` in `ipr_manual_t0interpro_v2` and
+  `ssf_manual_t0interpro` was written on 2026-10-15/16. Commit `311bae7`
+  (2026-11-13) stopped counting a retired GO id and its successor as a newly
+  added InterPro2GO pair; the cells were not regenerated. Recomputed on
+  2026-11-30 (`ipr_manual_t0interpro_v2_hscore`, `ssf_manual_t0interpro_hscore`;
+  the same numbers come from unmodified `main`, so this is not an effect of the
+  h-score change):
+  - InterPro key: added pairs 5,534 → 2,054, hits (single domains) 837 → 354.
+    Association-level precision is 0.079 [0.042, 0.127] with input propagation
+    and the relative test, 0.075 [0.054, 0.100] with input propagation alone;
+    the paired difference is −0.004 [−0.041, 0.027]. The committed table had
+    0.074 against 0.056 with an interval excluding zero. Against the
+    configuration with input propagation and the relative test, no other
+    configuration now differs significantly on precision, and one of eight
+    does on precision at the fixed budget (relative test plus output
+    propagation, lower by 0.071 [0.005, 0.165]). Recall is still about three
+    times lower with the relative test (0.052 against 0.171).
+  - SUPERFAMILY key: added pairs 192 → 15, on 2 domains, with 0 hits. The
+    primary endpoint cannot be evaluated on this key.
+  So the pre-registered decision rule has no winner on its primary endpoint at
+  present, and the statement that the relative test wins it should not be
+  quoted.
+- [ ] **The cells committed on 2026-10-07 can no longer be reproduced by any
+  current tool.** `validation/ablation_metrics.tsv` and five cells under
+  `validation/ablation_cells/` predate the removal of `ND` from the `manual`
+  filter and the corrected transfer (2026-10-15): the cohort is now 318 / 441 /
+  466 proteins (BP / MF / CC) against 298 / 406 / 436 committed. Four drivers
+  gate on reproducing one of them by default (`check_metric_conventions.py`,
+  `compare_t0_interpro.py`, `check_evaluator_cafaeval.py`,
+  `ablation_pr_decomposition.py`). They take `--score {h,q}` and now stop with
+  a clear message instead of an error, but the gate cannot pass. Decide:
+  regenerate those tables, point the defaults at a current cell
+  (`ipr_manual_t0interpro_v2` reproduces under `--score q`, and since
+  2026-11-30 also needs `--supra-source all`), or retire the
+  gates. `compare_t0_interpro.py` also fails its own input check: the InterPro
+  85.0 subset on disk is not the file its 2026-10-07 runs recorded. Since
+  2026-11-30 the evaluators also refuse the rungs behind these cells outright:
+  their manifests record no `supra_mode`, which is now read as `contiguous`,
+  and the evaluators score `bag` runs only.
+- [ ] **Duplicate ablation rungs.** The four output-propagation rungs give
+  the same protein-level scores as their parents (the transfer already takes
+  the maximum over descendants). Keep nine rungs with four known duplicates,
+  or report five at the protein level.
+
 Last reviewed against `main` (`d166013`) on 2026-08-31. This is the short,
 prioritized project queue. Detailed experiment designs and results live in
 [VALIDATION_PLAN.md](VALIDATION_PLAN.md), [MULTISPECIES_BACKGROUND.md](MULTISPECIES_BACKGROUND.md),
@@ -91,15 +343,24 @@ implementation.
 - [ ] **Re-run manuscript evaluations §3.2–§3.7 post-#67.** The current §4
   component ablation is complete; the other provisional manuscript blocks still
   need current-code regeneration.
-- [ ] **Choose and justify the primary method configuration.** The (stale)
-  ablation finds no protein-centric gain from supra-domains, although they
-  remain central to the emergent-association claim. Pre-specify whether the
-  primary predictor is single-domain/no-TPR and treat supra-domain discovery as
-  a separate analysis if so. Set and justify a minimum-support/effect-size
-  policy rather than merely exposing `--min-support`. Includes deciding the
-  HPO paper-parity collapse (996 → 38 associations, driven by relative
-  inference, not the IC floor): specificity or over-conservatism is decidable
-  only by the post-#67 temporal evaluation.
+- [ ] **Choose the production configuration by the pre-registered decision
+  rule** ("Pre-registered evaluation" above: the rung with the best primary
+  endpoint, the secondary endpoint breaking ties). The candidates are the
+  named configurations of "Phase A status" item 4: `overall-test` (ablation
+  rung `supra`), `paper-model` (rung `full`), or a `custom` mix (the other
+  rungs). Not yet possible, for two reasons: the two open rules of the
+  primary endpoint (first item of this list), and the t0 cells not yet
+  retrained under the supra-domain rule of 2026-11-30 ("Phase A status",
+  item 3). Supra-domains
+  are judged by the association-level endpoint (temporal enrichment), not by
+  protein-level F_max: a supra-domain association rarely changes a protein's
+  ranked term list, so the ablation's small protein-level effect is
+  uninformative, not negative (`REVIEW_2026-10-15.md` §2). Decide on the same
+  evidence:
+  - a minimum-support or effect-size policy, rather than only exposing
+    `--min-support`;
+  - the HPO collapse under `paper-model` plus `--min-ic 1` (996 → 38
+    associations, driven by relative inference, not the IC floor).
 - [ ] **Add a stronger external comparator.** Original dcGO coverage is now
   measured, but the predictive benchmark still needs at least one independent
   domain- or protein-function predictor. Treat InterPro2GO strictly as an
@@ -154,6 +415,15 @@ implementation.
 - [ ] **Make the calibrated p-score protein-prediction path reproducible**
   without post-hoc scripts (the inference side of paper parity is done; this
   transfer step is the remainder).
+  **Conflict, flagged for the owner (2026-11-30), not resolved here.** This
+  item says the p-score transfer should become a supported, reproducible
+  path. `VALIDATION_PLAN.md` ("Next steps", item 2) says the opposite: "The
+  p-score protein-prediction path is deliberately **not** pursued: the
+  deliverable is domain→term annotation, not protein-centric prediction."
+  As things stand the transfer exists only inside the evaluation code
+  (`validation/temporal_benchmark.py`), and the pre-registered secondary
+  endpoint depends on it. Owner to choose: a supported prediction command, or
+  an evaluation-only step that is documented as such.
 - [ ] **Create one generated source of truth for reported metrics.** README,
   `VALIDATION_PLAN.md`, the manuscript, and committed TSVs currently drift.
   Generate prose tables from committed metrics and retain provenance for
@@ -198,6 +468,30 @@ implementation.
 
 ## Documentation and maintenance
 
+- [ ] **An old-scale propagated file with no provenance can pass the h-score
+  check** (`validation/temporal_benchmark.py::legacy_h_score_evidence`; found
+  in review 2026-12-01, declined there as a rare case). A propagated file
+  with no manifest record and no significant table beside it is judged by
+  its range alone, so one from before 2026-10-15 whose largest score is under
+  100 is summed as z-scores. Files inside their run directory are not
+  affected. Fix if it ever matters: refuse such a file unless the caller
+  states the scale.
+- [ ] **`--transfer max` keeps non-positive h-scores**
+  (`validation/temporal_benchmark.py::transfer_predictions`; found in review
+  2026-12-01). The p-score transfer sums only finite positive scores; the
+  `max` transfer does not filter them.
+- [ ] **`validation/ablation.py --domain-key` does not offer `pfam`** (choices
+  are `interpro` and `ssf`; found in review 2026-12-01), so a Pfam-keyed
+  ablation cell cannot be scored.
+- [ ] **`REPRODUCIBILITY.md` and `CLAUDE.md` name only `--enable-true-path`
+  (and `--enable-relative-inference`) as needing the hierarchy inputs.**
+  `--propagate-annotations`, `--paper-model` and `--min-ic` above zero need
+  them too (found in review 2026-12-01).
+- [ ] **The production matrix skips a cell whose manifest exists, whatever its
+  status** (`scripts/run_production_matrix.py`; found in review 2026-12-01).
+  An interrupted run whose manifest still says `running` and whose command
+  matches is counted as done. Require `status == "completed"`, as the t0
+  runbook does.
 - [ ] Merge or close **PR #72** (`agent/manuscript-ontology-update`, 10
   commits) — held for Dan's read since 2026-08-18 — then prune the five stale
   `agent/*` branches and their two worktrees.
