@@ -17,6 +17,11 @@ the human `protein2ipr` subset, with `go-basic.obo` for propagation, supra-domai
 enabled, `--score-column p_value` ranked as `-log10`, and the CAFA no-knowledge
 truth design.
 
+Note (2026-11-30): `p_value` was the default of `--score-column` when these
+runs were made, so their commands do not name it. The default is now the
+h-score column (the transfer sums h-scores, as the paper's Eq. 1 does), so a
+rerun must pass `--score-column p_value` to rank the way these runs did.
+
 | Artifact | Log | Ran | Transfer | n_eval (BP) | BP F_max | Status |
 | --- | --- | --- | --- | ---: | ---: | --- |
 | `validation/temporal_benchmark_metrics.tsv` | `logs/bench_primary.log` | 23:13 | `pscore` | 324 | 0.2484 | **The reported §2 result.** |

@@ -26,14 +26,31 @@ Fisher's exact tests with FDR correction and hypergeometric association scoring.
 2. **Maps proteins to InterPro domains** from pre-computed `protein2ipr.dat`.
 3. **Builds domain × GO contingency tables** and runs **Fisher's exact tests**
    (vectorized via the Cython `fisher` package), with **Benjamini–Hochberg FDR**
-   correction and a **hypergeometric association score (1–100)**.
-4. **Generates supra-domains** (contiguous domain combinations up to triplets)
-   (contiguous combinations up to triplets).
-5. *(optional)* **Applies the True Path Rule** to propagate associations up the
-   GO DAG, when run with `--enable-true-path`; and *(optional)* applies
-   the paper's **relative inference** — a parental-background filter — when run
-   with `--enable-relative-inference`. These are separate steps of the published
-   method and are selected separately; see [Two hierarchy stages](#two-hierarchy-stages).
+   correction and a **hypergeometric association score** (`hyper_score`: the
+   h-score of the paper, a z-score — observed count minus expected, divided
+   by the standard deviation — exported unscaled and unclipped).
+4. **Generates supra-domains**: every combination of two or three distinct
+   domains found on the same protein, wherever they sit on it
+   (`--supra-mode bag`, the default since 2026-10-15; `--supra-mode
+   contiguous` gives the earlier windows of adjacent matches). Since
+   2026-11-30 two rules keep several labels for one region from counting as
+   a combination. With InterPro entries as domains, an entry takes part in a
+   combination on a protein only if a Pfam signature matches it there
+   (`--supra-source pfam`; this is InterPro's own definition of a domain
+   architecture). And a combination carried by exactly the same proteins as
+   one of its own parts is not tested (`--supra-duplicates drop`).
+   Single-domain tests are not affected: every entry on a protein is tested.
+   `--supra-source all --supra-duplicates keep` gives the earlier
+   combinations. Result tables made before 2026-11-30 use the earlier
+   definition.
+5. *(optional)* uses the term hierarchy in the paper's three places:
+   propagating the input annotations to ancestor terms
+   (`--propagate-annotations`), the **relative inference** — a second test
+   against the proteins annotated to a term's parents
+   (`--enable-relative-inference`) — and the **True Path Rule**, propagating
+   the associations to ancestor terms (`--enable-true-path`). `--paper-model`
+   turns on all three. See [Run configurations](#run-configurations) and
+   [Two hierarchy stages](#two-hierarchy-stages).
 
 Output: a TSV of significant domain–GO associations (FDR < 0.01 by default) with
 p-values, FDR q-values, odds ratios, and hypergeometric scores.
@@ -56,16 +73,47 @@ uv run python scripts/download_data.py
 #    streamed once and filtered down to the proteins for this species)
 uv run python extract_human_interpro.py
 
-# 4. Run the statistical inference
+# 4. Run the statistical inference. With no hierarchy flag this is the
+#    "overall-test" configuration: the overall Fisher test alone.
 uv run python run_dcgo_human.py --num-cores 8
 
-# 4b. (optional) also propagate annotations up the GO DAG (True Path Rule)
-uv run python run_dcgo_human.py --num-cores 8 \
-    --enable-true-path --go-ontology data/raw/go_ontology/go-basic.obo
+# 4b. (optional) the "paper-model" configuration: the Fang & Gough 2013 model
+#     (input propagation + relative test + output propagation)
+uv run python run_dcgo_human.py --num-cores 8 --paper-model
 ```
 
 `scripts/download_data.py --list` shows every dataset it knows about;
 `--datasets NAME` selects a subset and `--all` grabs the optional sources too.
+
+### Run configurations
+
+Every run has a configuration name. It is shown in `--help`, written to the
+run log and recorded in the run manifest (`analysis.configuration`), and it
+depends only on which of the three hierarchy stages are on:
+
+| Name | Flags | What runs |
+|------|-------|-----------|
+| `overall-test` | none (the default) | The overall Fisher test alone: no input propagation, no relative test, no output propagation |
+| `paper-model` | `--paper-model` (the same as `--propagate-annotations --enable-relative-inference --enable-true-path`) | The Fang & Gough 2013 model: input propagation, relative test and output propagation |
+| `custom` | any other mix of the three | Some, but not all, of the three stages |
+
+`--paper-model` selects the three stages and nothing else. The FDR threshold
+stays at 0.01 (the paper used 0.001 on an all-species universe; the
+human-only universe here is far smaller, so 0.001 costs more power).
+`--min-ic` is a separate reporting floor and is not part of any name.
+`--paper-model` needs an ontology with a term hierarchy (25 of the 35
+registered) and is rejected for the others.
+
+The no-flag run is not called "baseline" in these documents: that word is
+used for the CAFA naive predictor in the validation. Two older sets of names
+map onto the configurations as follows:
+
+- **Production matrix cells** (`scripts/run_production_matrix.py`):
+  `<layer>_baseline` is the `overall-test` configuration;
+  `<layer>_paperparity` is `paper-model` plus `--min-ic 1`.
+- **Ablation rungs** (`validation/ablation.py`): `supra` is `overall-test`
+  (`single` is the same with `--disable-supra-domains`); `full` is
+  `paper-model`; the other six rungs are `custom`.
 
 ### Other species
 
@@ -252,13 +300,15 @@ Two caveats worth knowing:
   cross-reference layers (`disease`, `orphanet`, `unipathway`, `complex`,
   `drugbank`, `pharos`, `condensate`, `rhea`, `xref`) have no parental
   background to test against and are rejected with an explicit error.
-- **The relative inference is not usable yet, and both stages are off by
-  default.** Terms with no parents skip the test and pass on the overall
-  inference alone, so the GO roots dominate the output and enabling the layer
-  makes results *less* specific — the opposite of its purpose. It needs an
-  information-content floor. See `VALIDATION_PLAN.md` next-steps item 2.
-- **Neither stage is on by default yet.** Both are opt-in while the numbers
-  they change are re-measured.
+- **The relative inference needs the `--min-ic` floor to be usable.** Terms
+  with no parents skip the test and pass on the overall inference alone, so
+  the GO roots dominate the output and enabling the layer on its own makes
+  results *less* specific — the opposite of its purpose. `--min-ic 1` removes
+  the roots and the near-universal terms at reporting time. See
+  `VALIDATION_PLAN.md` next-steps item 2.
+- **Neither stage is on by default, by decision (2026-11-30).** The no-flag
+  run stays the `overall-test` configuration; `--paper-model` selects the
+  paper's model. See [Run configurations](#run-configurations).
 
 ### Disease: re-keying OMIM onto the Disease Ontology
 
@@ -333,7 +383,12 @@ by the best sub-combination and by the term's background rate), times a penalty
 for constituents that are really one region annotated by redundant InterPro
 signatures, times a discount for what InterPro2GO already records.
 
-On the current human GO run this puts textbook multi-domain architectures on top
+The results quoted here and in SURPRISE_SCORE.md were ranked before the
+supra-domain rule of 2026-11-30 and have not been regenerated; to rank a run
+made before that date, pass `--supra-source all`.
+
+On the human GO run of that time this puts textbook multi-domain
+architectures on top
 — SH2 + kinase → non-receptor tyrosine kinase activity, PH + EF-hand → PLC
 activity, BTB/POZ + C2H2 → transcriptional repressor — recovered without being
 told about them. Output: `results/domain_<ontology>_surprising.tsv`, with every
@@ -364,7 +419,7 @@ writing `data/interim/protein2ipr_<species>.dat.gz` so subsequent runs are fast.
 | Flag | Default | Description |
 |------|---------|-------------|
 | `--species` | `human` | Species / GOA file to analyze |
-| `--ontology` | `go` | Ontology to associate domains with — 19 registered, see the table above or `--help` |
+| `--ontology` | `go` | Ontology to associate domains with — 35 registered; `--help` lists them all (the table above shows 23) |
 | `--xref-db` | — | UniProt DR database name (required for `--ontology xref`, e.g. `KEGG`) |
 | `--xref-type` | — | Optional DR third-field filter for `xref` (e.g. `phenotype`) |
 | `--xref-term-from-type` | off | For `xref`, take the term from the DR third field instead of the id |
@@ -373,10 +428,17 @@ writing `data/interim/protein2ipr_<species>.dat.gz` so subsequent runs are fast.
 | `--subcell` | `data/raw/uniprot_subcell/subcell.txt` | Subcellular-location vocabulary (`--ontology subcellular`) |
 | `--chebi-obo` | `data/raw/chebi/chebi_lite.obo` | ChEBI ontology (True Path for `ligand`/`cofactor`) |
 | `--evidence-filter` | `manual` | GO evidence codes: `all`, `manual`, `experimental` |
-| `--fdr-threshold` | `0.01` | FDR (q-value) significance cutoff |
-| `--num-cores` | `8` | CPU cores for parallel Fisher tests |
+| `--fdr-threshold` | `0.01` | FDR (q-value) significance cutoff. The paper used 0.001 on an all-species universe; 0.01 is kept here because the human-only universe is far smaller |
+| `--min-support` | `0` (no filter) | Drop associations supported by fewer than N proteins. Applied after the FDR correction |
+| `--min-ic` | `0` (no filter) | Reporting floor: drop associations whose term's information content (the exported `ic` column, −log2 of the fraction of the universe annotated to the term) is below this many bits. Applied after the FDR correction; not part of any configuration name |
+| `--num-cores` | `8` | Kept for compatibility; the Fisher stage runs in-process and this has no effect on runtime |
 | `--batch-size` | `50000` | Fisher test batch size |
-| `--enable-supra-domains` / `--disable-supra-domains` | enabled | Test contiguous domain combinations |
+| `--enable-supra-domains` / `--disable-supra-domains` | enabled | Test domain combinations (supra-domains) as well as single domains |
+| `--supra-mode` | `bag` | How a protein's domains combine: `bag` takes every unordered combination of two or three of its distinct domain ids; `contiguous` takes windows of adjacent matches (the behaviour before 2026-10-15) |
+| `--supra-source` | `pfam` | Which InterPro entries may form supra-domains under `--domain-key interpro`: `pfam` lets an entry take part in a combination on a protein only if a Pfam signature matches it there (the combination is still named by InterPro entry ids; single-domain tests are unchanged); `all` lets every entry take part (the behaviour before 2026-11-30). Does not apply under `--domain-key ssf` or `pfam`, where every match takes part and the run is recorded as `all` |
+| `--supra-duplicates` | `drop` | `drop` leaves out of the tests a supra-domain carried by exactly the same proteins as one of its own parts (one of its domains tested alone or, for a triple, one of its sub-pairs): it would have that part's 2 × 2 table for every term. Applies under every domain key. `keep` tests them as well (the behaviour before 2026-11-30) |
+| `--paper-model` | off | Run the `paper-model` configuration: turns on the next three flags together. Needs a term hierarchy. Changes nothing else (FDR stays 0.01) |
+| `--propagate-annotations` | off | Input propagation: add every ancestor term to each protein's annotations before any test is built. Needs a term hierarchy |
 | `--enable-true-path` | off | Propagate associations up the term hierarchy, and only that (fails if the ontology has none) |
 | `--enable-relative-inference` | off | Parental-background filter: keep an association only if still enriched within its term's direct parents. Any ontology with a hierarchy; it *removes* associations |
 | `--go-ontology` | `data/raw/go_ontology/go-basic.obo` | GO OBO file (`--ontology go` only; read by either of the two flags above) |
@@ -386,15 +448,29 @@ writing `data/interim/protein2ipr_<species>.dat.gz` so subsequent runs are fast.
 
 ## Example output
 
-The ranked TSV has the full header
-`rank, domain, go_term, p_value, adj_p_value, odds_ratio, hyper_score, domain_type, constituent_domains, n_observations`
-(the unranked export is identical without the leading `rank` column):
+The ranked TSV (`domain_go_associations_top100.tsv`) has the header
+`rank, domain, go_term, p_value, adj_p_value, odds_ratio, hyper_score, domain_type, constituent_domains, n_observations, ic`.
+The full export (`domain_go_associations_significant.tsv`) has no `rank`
+column and adds the odds-ratio interval and the four cells of the 2 × 2 table
+(`odds_ratio_ci_low`, `odds_ratio_ci_high`, `a`, `b`, `c`, `d`). The first
+rows of the human GO run of 2026-10-16 (`overall-test` configuration):
 
 ```
-rank  domain      go_term      p_value        adj_p_value    odds_ratio  hyper_score  domain_type  constituent_domains  n_observations
-1     IPR015812   GO:0005178   2.894064e-307  8.791816e-299  inf         100.00       single       -                    42
-2     IPR000471   GO:0005125   4.869485e-294  7.396453e-286  inf         100.00       single       -                    35
+rank  domain               go_term      p_value       adj_p_value   odds_ratio  hyper_score  domain_type  constituent_domains  n_observations  ic
+1     IPR000719            GO:0004674   0.000000e+00  0.000000e+00  873.9048    102.04       single       -                    480             5.815560136
+2     IPR008271,IPR011009  GO:0004674   0.000000e+00  0.000000e+00  951.7599    106.63       supra_pair   IPR008271,IPR011009  309             5.815560136
+3     IPR011009            GO:0004674   0.000000e+00  0.000000e+00  1119.7956   101.31       single       -                    523             5.815560136
 ```
+
+`hyper_score` is a z-score with no upper bound (these three happen to be near
+100; it is not a 1–100 scale). A supra-domain is named by its sorted
+constituent ids. The p-value columns print 0 when the value is too small for
+double precision.
+
+Row 2 is no longer produced by a default run. Since 2026-11-30 a combination
+is built from Pfam-matched entries only, and neither `IPR008271` nor
+`IPR011009` is matched by a Pfam signature in the human file; the same 309
+proteins and the same statistics are reported by `IPR008271` alone.
 
 ---
 
@@ -429,6 +505,12 @@ Two independent checks live in `validation/` (see
   | BP | **0.248** / 0.115 | **0.170** / 0.071 | **0.115** / 0.031 | 6.1× |
   | MF | 0.360 / **0.464** | **0.365** / 0.053 | **0.337** / 0.045 | 4.7× |
   | CC | **0.380** / 0.343 | **0.239** / 0.153 | **0.134** / 0.099 | 4.3× |
+
+  > These numbers are from the 2026-07-09 run and were not regenerated. They
+  > were scored on −log10(p), then the default; `temporal_benchmark.py` now
+  > sums h-scores unless `--score-column p_value` is passed. The naive column
+  > is understated (evaluator fix of 2026-10-07; `VALIDATION_PLAN.md` §2
+  > correction). Re-scoring is listed in `TODO.md`.
 
   dcGO beats naive at face value on BP and CC; MF (whose truth is dominated by
   `protein binding`) flips to dcGO the moment uninformative terms are excluded.

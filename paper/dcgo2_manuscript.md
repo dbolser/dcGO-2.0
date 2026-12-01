@@ -22,8 +22,10 @@ InterPro, UniProt and the Gene Ontology.
 **Results.** We present dcGO-2.0, an open reimplementation of the method on
 precomputed InterPro assignments. Domains may be keyed as InterPro entries,
 SUPERFAMILY signatures or Pfam signatures. Each protein is treated as a set of
-distinct domains, and every combination of two or three of them is tested as
-a supra-domain. Associations are tested by Fisher's exact test against the
+distinct domains, and combinations of two or three of them are tested as
+supra-domains; for InterPro entries the combinations are restricted to
+entries matched by a Pfam signature, following InterPro's definition of a
+domain architecture. Associations are tested by Fisher's exact test against the
 whole protein universe and against the proteins annotated to the term's
 direct parents, with the weaker of the two p-values corrected by the
 Benjamini–Hochberg procedure. Annotation input is generalised behind a single
@@ -87,8 +89,13 @@ The pipeline consumes three public inputs and performs no sequence analysis.
   training architectures are taken from InterPro 85.0 (April 2021), the last
   release before the training annotation snapshot.
 - Annotations: for the Gene Ontology, the species GOA file in GAF 2.2 format.
-  By default annotations with evidence code IEA or ND are excluded. Other
-  vocabularies are described in §2.6.
+  By default only annotations with an experimental (EXP, IDA, IPI, IMP, IGI,
+  IEP), computational-analysis, phylogenetic, author-statement or
+  curator-inference evidence code are used. This excludes electronic
+  annotation (IEA), "no biological data" placeholders (ND) and the
+  high-throughput codes (HTP, HDA, HMP, HGI, HEP). [The exclusion of
+  high-throughput evidence is how the filter is implemented; confirm that it
+  is intended.] Other vocabularies are described in §2.6.
 - Ontology structure: `go-basic.obo` for GO; other vocabularies supply their
   own hierarchy.
 
@@ -109,8 +116,42 @@ architecture; the reasons are that InterPro entries nest and overlap, so
 adjacency of matches does not correspond to adjacency of domains, and that a
 set-based definition is the same under every domain key.
 
+InterPro entries do not give one label per region. A family entry, a domain
+entry inside it and a homologous-superfamily entry for the same fold can all
+match the same stretch of a protein, so an unrestricted combination of
+entries is often several descriptions of one region. We therefore follow
+InterPro's own definition of a protein's domain architecture, which is built
+from its Pfam matches [7]. When domains are keyed as InterPro entries, an
+entry may take part in a supra-domain on a given protein only if it is
+matched there by a Pfam signature. The supra-domain is still identified by
+its InterPro entries. Single-domain features are not restricted: every entry
+matched on a protein is tested on its own, whichever member database matched
+it. Under the SUPERFAMILY and Pfam keys every match takes part, since each
+key is already a single member database. No test on match positions is
+applied.
+
+Under every key, a supra-domain carried by exactly the same proteins of the
+universe as one of its own parts (one of its constituent domains or, for a
+triple, one of its constituent pairs) is not tested. Its contingency table is
+that of the part for every term, so no association is lost, and the
+supra-domain hypothesis family is counted over the supra-domains that remain.
+
 Each feature is recorded once per protein regardless of how many matches
 support it.
+
+[To state with the results: the two restrictions were adopted on 2026-11-30,
+after the first temporal results had been read, so supra-domain results
+computed with them are post hoc with respect to those results. On the human
+GO run with the overall test alone (InterPro 109.0), unrestricted
+combinations of InterPro entries gave 378,154 supra-domains and 604,124
+significant supra-domain associations, of which 65% paired two entries
+overlapping by more than half and 89% were carried by exactly the proteins
+of one of their own parts. With the restrictions, 3,346 supra-domains are
+tested and 6,832 associations are significant; the 44,442 significant
+single-domain associations are unchanged. Entries with no Pfam signature,
+such as the P-loop NTPase homologous superfamily, can no longer form a
+supra-domain. No other result in this manuscript has yet been recomputed
+under the restrictions.]
 
 ### 2.3 Statistical inference
 
@@ -124,18 +165,27 @@ contributes to the hypothesis count only.
 The relative test uses the same table restricted to the background of
 proteins annotated to at least one direct parent of t (the union of the
 parents' protein sets, the quantity the original paper's Figure 1 calls
-N_pa). A term with no parent, or whose parental background has fewer than
-[3] proteins, is not tested relatively and passes on the overall test alone.
+N_pa). A term with no parent is not tested relatively and passes on the
+overall test alone. A term whose parental background has fewer than [3]
+proteins cannot be tested and is given a relative p-value of 1, so it is not
+retained.
 
 The two p-values are combined as their maximum, and the Benjamini–Hochberg
 procedure [5] is applied to the combined p-values, with single domains and
 supra-domains corrected as separate hypothesis families. Pairs with adjusted
-p below [0.01 | 0.001; decision pending] are retained.
+p of 0.01 or below are retained. The original method used 0.001 on a universe
+of all sequenced genomes; on the human-only universe used here, which is far
+smaller, that threshold costs more power, and 0.01 was fixed before the
+evaluation runs. [Sensitivity of the ablation to a threshold of 0.001:
+planned, not yet run.]
 
 Each retained association carries an h-score, defined as in the original
 method: the hypergeometric standard score (observed count minus its
 expectation, divided by its standard deviation) of the overall table and of
-the relative table, and the smaller of the two.
+the relative table, and the smaller of the two. The score is reported
+unscaled. The 2023 description of dcGO [3] rescales its score into the range
+1–100; we do not, because a bounded score ties the strongest associations
+and because the protein-level score of §2.5 is a sum of h-scores.
 
 Input annotations are propagated to all ancestor terms before the tables are
 built. GO identifiers that have been merged or replaced are remapped to their
@@ -160,10 +210,19 @@ floor used in the final runs.]
 ### 2.5 Prediction for a target protein
 
 A target protein's predictions are formed from the associations of the
-features it carries. For each feature and term, the feature contributes one
-score, the h-score of its propagated association to that term. Scores are
-summed across features, and the sums are scaled to [0, 1] within the protein
-by min–max normalisation. This is the p-score of the original method.
+features it carries, single domains and supra-domains alike. For each feature
+and term, the feature contributes one score: the largest h-score among its
+significant associations to the term or to any descendant of the term. The
+ontology roots are not predicted. Scores are summed across the protein's
+features, and the sums are scaled to [0, 1] within the protein by min–max
+normalisation, so that its weakest predicted term scores 0 and its strongest
+1; a protein whose predicted terms all have the same sum scores 1 on each.
+This is the p-score of the original method (its Eq. 1).
+
+[To state with the results: until 2026-11-30 the evaluation summed −log₁₀ of
+the adjusted p-value in place of the h-score. The change to the h-score was
+made after the first temporal results had been read, so results computed with
+it are post hoc with respect to those results.]
 
 ### 2.6 Annotation sources beyond the Gene Ontology
 
@@ -205,8 +264,10 @@ proteins that lacked the term in 2021, relative to the term's own acquisition
 rate.
 
 The secondary endpoint is protein-level. For each GO aspect, a protein enters
-the benchmark if it had no non-IEA annotation in that aspect in 2021 and
-gained experimental annotation by 2026. Its truth set is the propagated 2026
+the benchmark if it had no annotation in that aspect in 2021 under the
+training evidence filter of §2.1 (so electronic, no-data and high-throughput
+annotations do not count as prior knowledge) and gained experimental
+annotation by 2026. Its truth set is the propagated 2026
 experimental term set, roots removed. F_max is computed following
 CAFA-evaluator conventions: precision averaged over proteins with at least one
 prediction at the threshold, recall over all benchmark proteins, thresholds
@@ -237,8 +298,10 @@ co-occurring human protein is reported instead.
 
 ### 3.1 Association sets
 
-[Table 1: for each domain key (InterPro, SUPERFAMILY, Pfam) and for the
-baseline and full configurations: proteins in the universe, single domains,
+[Table 1: for each domain key (InterPro, SUPERFAMILY, Pfam), for the
+configuration with the overall test alone and for the full model (input
+propagation, relative test and output propagation): proteins in the universe,
+single domains,
 supra-domains, hypotheses, associations retained, associations after floors.]
 
 ### 3.2 Component ablation on the primary endpoint
@@ -278,7 +341,8 @@ can be split in time.]
 [To be written from the results. Points to cover: what the association-level
 and protein-level endpoints agree and disagree on; the effect of the relative
 test, expressed as sensitivity against positive predictive value; the
-set-based supra-domain definition and its consequences; the relation to the
+set-based supra-domain definition, its restriction to Pfam-matched entries
+and their consequences; the relation to the
 original method, including the h-score, threshold and domain universe; the
 dependence of the Benjamini–Hochberg family on nested terms and nested
 features; limitations: human training universe, single time interval,

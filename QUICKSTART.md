@@ -53,6 +53,11 @@ Run the complete statistical inference pipeline:
 uv run python run_dcgo_human.py --num-cores 8
 ```
 
+With no hierarchy flag this is the `overall-test` configuration (the overall
+Fisher test alone). `--paper-model` runs the Fang & Gough 2013 model instead
+(input propagation, relative test and output propagation); see "Run
+configurations" in [README.md](README.md).
+
 This performs:
 1. Parse GOA annotations (2s) - 18,966 proteins, 595K annotations, evidence filtering
 2. Parse InterPro domains (<1s) - 18,783 proteins, 232K annotations
@@ -60,7 +65,7 @@ This performs:
 4. Compute contingency tables (~5 min) - All 303M domain-GO combinations
 5. Run Fisher's exact tests (~40 min) - Parallel processing at 100K-120K tests/second
 6. Apply FDR correction (~4 min) - Benjamini-Hochberg with α=0.01
-7. Calculate hypergeometric scores - Association strength (1-100 scale)
+7. Calculate hypergeometric scores - Association strength (the h-score: an unbounded z-score, not a 1-100 scale)
 
 **Total time**: ~50 minutes
 **Output**: 42,220 significant domain-GO associations with FDR < 0.01
@@ -73,11 +78,12 @@ Control GO annotation quality in `config/settings.py` or via command line:
 
 ```python
 # config/settings.py
-evidence_filter: str = 'manual'  # Default: exclude electronic (IEA) annotations
+evidence_filter: str = 'manual'  # Default: curated evidence codes only
 
 # Options:
 # 'all'          - Include ALL annotations (including IEA)
-# 'manual'       - Exclude IEA (only manually curated) - RECOMMENDED
+# 'manual'       - Exclude IEA, ND and the high-throughput codes
+#                  (HTP, HDA, HMP, HGI, HEP) - RECOMMENDED
 # 'experimental' - Only experimental evidence (highest confidence)
 ```
 
@@ -90,7 +96,7 @@ In `config/settings.py`:
 ```python
 fdr_threshold: float = 0.01              # FDR cutoff (1%)
 min_proteins_per_association: int = 3    # Minimum evidence
-max_supra_domain_length: int = 3         # Max contiguous domains
+max_supra_domain_length: int = 3         # Max domains in a combination (supra-domain)
 alpha_threshold: float = 0.05            # Significance threshold
 ```
 
@@ -115,7 +121,8 @@ data/interim/
 - `p_value`: Fisher's exact test p-value
 - `adj_p_value`: FDR-corrected q-value (Benjamini-Hochberg)
 - `odds_ratio`: Enrichment odds ratio
-- `hyper_score`: Hypergeometric association score (1-100 scale)
+- `hyper_score`: Hypergeometric association score (the h-score): a z-score,
+  (observed − expected) / standard deviation, unbounded and not rescaled
 
 ## Advanced Usage
 

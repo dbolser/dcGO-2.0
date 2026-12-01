@@ -26,6 +26,19 @@ runs in blocks A–H) is pre-fix by definition (K12). Block-level era notes
 below say which blocks are affected; rows that never touch GO propagation are
 not marked.
 
+**Supra-domain definition (added 2026-12-01).** On 2026-11-30 the definition
+of a supra-domain changed: under the InterPro key a combination is formed
+only from entries matched by a Pfam signature on the protein, and under every
+key a combination carried by exactly the proteins of one of its own parts is
+not tested (`VALIDATION_PLAN.md` §5, "D2"). Every row below that counts or
+scores supra-domains was produced under an earlier definition (windows of
+adjacent matches before 2026-10-15, unrestricted combinations from then on)
+and has not been regenerated; rows are not marked one by one. Such a number
+may be quoted only with its definition and date. Single-domain counts are not
+affected by the 2026-11-30 change. Run manifests record the rule as
+`analysis.thresholds.supra_source` and `supra_duplicates`; a manifest without
+them predates it.
+
 **Verdict key**
 
 | Verdict | Meaning |
@@ -114,7 +127,7 @@ Semantics from `validation/temporal_benchmark.py`
 | --- | --- | --- | --- | --- | --- |
 | C0a | Split | t0 = GOA release 205 (2021-04); t1 = current GOA (2026-06) | `VALIDATION_PLAN.md` §2 L155–156; `RESULTS.md` L21; `validation/temporal_benchmark.py` CLI defaults | ~5-year annotation gap | supported (t0 release id pinned; **t1 is a mutable "current" file and is not pinned**) |
 | C0b | Benchmark definition | CAFA *no-knowledge*, per aspect | `validation/temporal_benchmark.py:80–125` | A protein is a target for an aspect iff it had **no annotation known to training** (non-IEA/`manual` evidence) in that aspect at t0 and gained experimental annotation by t1; truth = its **full** propagated t1 experimental term set, aspect roots excluded | supported |
-| C0c | Predictor | dcGO p-score (sum of association scores over the protein's domains and their propagated ancestors, min–max normalised per protein) | `validation/temporal_benchmark.py:189–221` | Fang & Gough per-target transfer, restored | supported |
+| C0c | Predictor | dcGO p-score **as it was when the committed §2 table was made (2026-07-09)**: −log10(p) of every significant association of each of the protein's domains, added to the term and to every ancestor of the term, summed, min–max normalised per protein | `validation/temporal_benchmark.py:189–221` at that revision | A sum over associations, not the paper's Eq. 1: a domain with k significant descendants of a term added k scores to it (`REVIEW_2026-10-15.md` §1.2), and the score summed was −log10(p), not the h-score. The current transfer (`transfer_predictions_pscore`) takes one score per domain per term, the largest over the domain's significant descendants (since 2026-10-15), and sums h-scores (since 2026-11-30); the C values were not regenerated with it | historical — supported as a description of how the committed table was scored; superseded as a description of the method |
 | C0d | Baseline 1 | CAFA `naive` — every protein predicted every term at its propagated t0 frequency | `validation/temporal_benchmark.py:223–235` | — | supported |
 | C0e | Baseline 2 | `random_domain` — a **single seeded permutation** (seed 0) reassigning each domain another domain's whole term set | `validation/temporal_benchmark.py:237–260` | A null for the *transfer* step only; Fisher is not re-run | supported — and note the review's demand for many permutations (`ENGINEERING_SCIENTIFIC_REVIEW_TODOS.md` L49–50) |
 | C0f | IC definition | marginal `IC(t) = −log2 P(t)` from t0 frequencies | `validation/temporal_benchmark.py:131–157` | Not information accretion | supported |
@@ -214,7 +227,7 @@ at IC ≥ 0, including MF where it loses on F_max" — derived from C4a–C4c.
 | --- | --- | --- | --- | --- |
 | C6a | GO:0005515 *protein binding* accounts for 84.6% of human experimental MF annotations | 84.6% | `VALIDATION_PLAN.md` L179–180; `RESULTS.md` L17; memory `temporal-benchmark-s2-result.md` | provisional — prose only in three places; no committed artifact computes it |
 | C6b | IC ≥ 2 ⇒ term in ≤ 25% of proteins; IC ≥ 6 ⇒ ≤ 1.6% | as stated | `RESULTS.md` L51; `VALIDATION_PLAN.md` L208 | supported (arithmetic identity of `−log2 P`: 2^−2 = 25%, 2^−6 = 1.56%) |
-| C6c | `hyper_score` saturates at exactly 100 for ~37% of associations, which is why ranking uses −log10(p) | 37% | `VALIDATION_PLAN.md` L173–174, L250 | provisional — prose only |
+| C6c | `hyper_score` saturated at exactly 100 for ~37% of associations, which is why the §2 ranking used −log10(p) | 37% | `VALIDATION_PLAN.md` §2 (scoring bullet) and the method-audit table | **historical (2026-10-15)** — true of the clipped score `min(100, max(1, −10 log10 p))` that the committed §2 table was made with. `hyper_score` has been the unclipped hypergeometric z-score since 2026-10-15 and does not saturate; from 2026-11-30 the transfer sums it. Not a current reason for anything. The 37% is prose only |
 | C6d | Earlier, leaky no-knowledge gate gave cohorts of 1537 / 1124 / 2305 | as stated | memory `temporal-benchmark-s2-result.md` | provisional — memory file only; used in the manuscript only as a narrative point about a fixed bug, without quoting the numbers |
 
 ---

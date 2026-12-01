@@ -41,9 +41,44 @@ directory do not clobber each other's provenance. Check that:
 - [ ] Each mutable upstream URL is paired with the hash of the exact local file.
 - [ ] `analysis.ontology` names the ontology actually resolved, whether True Path
       propagation ran, and which files supplied the term hierarchy.
+- [ ] `analysis.configuration` is the intended configuration name:
+      `overall-test` (no hierarchy stage on; the no-flag run), `paper-model`
+      (input propagation, relative test and output propagation, as selected by
+      `--paper-model`) or `custom` (any other mix). Manifests written before
+      2026-11-30 do not have this field; read the three stage flags in
+      `parameters` instead (`propagate_annotations`,
+      `enable_relative_inference`, `enable_true_path`).
 - [ ] `analysis.thresholds` matches the intended method (evidence filter, FDR
-      threshold and method, Fisher alternative, supra-domain length and minimum
-      domain length, shrinkage settings, parental-background test settings).
+      threshold and method, Fisher alternative, supra-domain mode
+      (`supra_mode`: `bag` or `contiguous`), supra-domain length and minimum
+      domain length, the information-content floor and its source,
+      parental-background test settings).
+- [ ] The supra-domain rule is the intended one. Runs made from 2026-11-30
+      record two more settings, in `parameters` and in `analysis.thresholds`:
+      `supra_source` (`pfam`: under the InterPro key a combination is formed
+      only from entries a Pfam signature matches on the protein; `all`: every
+      entry, and always the value under the `ssf` and `pfam` keys) and
+      `supra_duplicates` (`drop`: a combination carried by exactly the
+      proteins of one of its own parts is not tested; `keep`). `summary` then
+      has `supra_domains_generated`, `supra_domains_dropped_as_repeats` and
+      `supra_domains_tested`. A manifest without the two settings is read as
+      `all` and `keep`, which is what such a run did, and one without
+      `supra_mode` as `contiguous`. The evaluators refuse a run whose
+      `supra_source` is not the one they were given (`--supra-source`, default
+      `pfam`), and the resumable drivers do not reuse a run whose two settings
+      differ from today's.
+- [ ] The h-score scale is the intended one. Runs made from 2026-11-30 record
+      it (`analysis.h_score` is `hypergeometric_z`, the unclipped z-score).
+      Earlier manifests have no such field: runs made before 2026-10-15 wrote
+      `hyper_score` on a clipped 1–100 scale, so for those check `git.commit`.
+      The evaluation code reads the field when the manifest lists the file by
+      SHA-256, otherwise detects the old scale from the data, and refuses it
+      in either case.
+- [ ] For an ablation cell, `ablation_provenance.tsv` names the transfer score
+      (`score`, `score_column`) and the FDR threshold the rungs were trained
+      at (`fdr_threshold`); the evaluation refuses rungs trained at different
+      thresholds. Tables written before 2026-11-30 were scored on −log10(q)
+      and are reproduced with `--score q`.
 - [ ] `parameters` and `command` match the intended invocation.
 - [ ] Output hashes match the files submitted for analysis or publication.
 - [ ] `summary` counts agree with the log and the manuscript tables.
@@ -59,7 +94,10 @@ different bytes. A subset's own `.provenance.json` sidecar names the archive it
 was cut from, the GAFs (path and SHA-256) and the evidence filter that
 selected it;
 `scripts/run_t0_interpro_ablation.py` copies it into the evaluation's
-`manifests/` so it is committed with the results. The two sidecars committed
+`manifests/` so it is committed with the results. With `--fdr-threshold X`
+that script trains and scores a separate cell in directories named for the
+threshold (`..._fdr<X>`); the threshold of a cell is `parameters.fdr_threshold`
+in its copied rung manifests. The two sidecars committed
 under `validation/ablation_cells/ipr_manual_{t0interpro,selctrl}/` predate
 the `evidence_filter` and `selection_sha256` fields; their extraction logs
 record `Evidence codes: ALL` (`VALIDATION_PLAN.md` §4).

@@ -60,7 +60,7 @@ Key `src/` modules:
 - `run_manifest.py` - Machine-readable run provenance (`run_manifest_<ontology>.json`): input/output SHA-256s and release headers, Git state, `uv.lock` hash, command line, every parameter and threshold, timestamps and summary counts. Written by `start_run_manifest`/`manifest.complete` in `run_dcgo_human.py`; checklist in `REPRODUCIBILITY.md`.
 - `surprise_score.py` - Ranks *emergent* supra-domain associations: a binomial test of the combination against what its parts already predict, times a redundant-signature penalty, times a novelty discount vs InterPro2GO. Driver: `scripts/rank_surprising_associations.py`; method and results in `SURPRISE_SCORE.md`.
 - `goa_parser.py` - Parses GOA GAF files (protein → GO), with evidence-code filtering. `parse_goa` is the species-agnostic API (`parse_goa_human` is a kept alias).
-- `domain_annotation_parser.py` - Parses `protein2ipr` domain mappings and builds domain architectures. `--domain-key` chooses *which column is a domain*: `interpro` (the integrated entry, default) or `ssf` (the SUPERFAMILY signature, whose numeric part is the SCOP sunid — the published dcGO's domain universe, used by VALIDATION_PLAN §3). Non-matching member-database rows are dropped **at parse time**, before the sort-by-start, so supra-domain contiguity is computed over the chosen universe only.
+- `domain_annotation_parser.py` - Parses `protein2ipr` domain mappings and builds domain architectures. `--domain-key` chooses *which column is a domain*: `interpro` (the integrated entry, default), `ssf` (the SUPERFAMILY signature, whose numeric part is the SCOP sunid — the published dcGO's domain universe, used by VALIDATION_PLAN §3) or `pfam`. Non-matching member-database rows are dropped **at parse time**, so supra-domains are built over the chosen universe only. `--supra-mode` chooses how they are built: `bag` (default since 2026-10-15) is every unordered combination of two or three of a protein's distinct domain ids, keyed as the sorted ids; `contiguous` is the earlier behaviour, windows of adjacent rows keyed N→C. `--supra-source` chooses which rows may form them under the InterPro key: `pfam` (default since 2026-11-30) lets an entry take part in a combination on a protein only if a Pfam signature (accession starting `PF`) matches it there — InterPro's own definition of a domain architecture — while the combination is still keyed by InterPro entry ids and single-domain features are unchanged; `all` is the earlier behaviour. It does not apply under `ssf`/`pfam` keys (recorded as `all`). `repeated_supra_domains` (module level) lists the supra-domains carried by exactly the proteins of one of their own parts (a constituent as a single-domain feature, or a sub-pair of a triple); `run_dcgo_human.py` leaves them out of the tested features under `--supra-duplicates drop` (default, every domain key), so the supra-domain BH family is sized by what is left. Both settings are in the manifest (`parameters`, `analysis.thresholds`; counts in `summary.supra_domains_generated` / `_dropped_as_repeats` / `_tested`), and the evaluators refuse a run whose `supra_source` differs from theirs (`--supra-source all` scores a run made before the option).
 - `sparse_fisher.py` - Sparse contingency-table construction for domain × GO.
 - `vectorized_fisher.py` - Vectorized Fisher's exact tests (Cython `fisher`) + Benjamini–Hochberg FDR.
 - `ontology_processor.py` - True Path Rule / GO DAG propagation (opt-in).
@@ -89,7 +89,7 @@ are fixed. `uv run mypy src/` reports the full migration backlog.
 
 ### Testing
 ```bash
-uv run pytest                          # all tests (632, ~8 s)
+uv run pytest                          # all tests (1459, ~1.5 min)
 uv run pytest tests/unit -v            # unit tests
 uv run pytest tests/integration -v     # integration tests
 uv run pytest --cov=src --cov-report=html
@@ -100,24 +100,44 @@ uv run pytest tests/unit/test_vectorized_fisher.py -v   # single file
 ```bash
 uv run python scripts/download_data.py        # download required datasets
 uv run python extract_human_interpro.py       # one-time human subset extraction
-uv run python run_dcgo_human.py --num-cores 8 # statistical inference
+# Statistical inference. Every run has a configuration name (in --help, the
+# run log and the manifest's analysis.configuration), set by the three
+# hierarchy stages only. With no hierarchy flag, as here, it is "overall-test":
+# the overall Fisher test alone (no input propagation, no relative test, no
+# output propagation). Do not call it "baseline": the validation documents use
+# that word for the CAFA naive predictor.
+uv run python run_dcgo_human.py --num-cores 8
 
-# With True Path Rule propagation (paper Step 3 — adds ancestor annotations)
-uv run python run_dcgo_human.py --num-cores 8 \
-    --enable-true-path --go-ontology data/raw/go_ontology/go-basic.obo
+# "paper-model": the Fang & Gough 2013 model. --paper-model is the same as
+# --propagate-annotations --enable-relative-inference --enable-true-path, and
+# changes nothing else (FDR stays 0.01). Any other mix of the three is "custom".
+uv run python run_dcgo_human.py --paper-model
 
-# With the parental-background filter (paper Step 2 "relative inference" — any
-# ontology with a hierarchy, and it *removes* associations). Independent of
-# --enable-true-path; passing both reproduces what --enable-true-path alone
-# used to do for GO.
-uv run python run_dcgo_human.py --enable-relative-inference
-
-# Paper-parity run with the IC reporting floor: --min-ic drops terms whose
+# paper-model with the IC reporting floor: --min-ic drops terms whose
 # annotation-frequency information content (the exported ic column) is below
 # the floor, after BH — the fix for roots/near-universal terms dominating
-# relative-inference output. See VALIDATION_PLAN next-steps item 2.
-uv run python run_dcgo_human.py --propagate-annotations \
-    --enable-relative-inference --enable-true-path --min-ic 1
+# relative-inference output. --min-ic is not part of any configuration name.
+# See VALIDATION_PLAN next-steps item 2.
+uv run python run_dcgo_human.py --paper-model --min-ic 1
+
+# The three stages one at a time (each of these runs is "custom"):
+# True Path Rule propagation (paper Step 3 — adds ancestor annotations)
+uv run python run_dcgo_human.py --enable-true-path
+# The parental-background test (paper Step 2 "relative inference" — any
+# ontology with a hierarchy, and it *removes* associations)
+uv run python run_dcgo_human.py --enable-relative-inference
+
+# Supra-domains (combinations of two or three domains). Default since
+# 2026-11-30: built from Pfam-matched InterPro entries only, and one carried by
+# exactly the proteins of one of its own parts is not tested. This line gives
+# the pre-2026-11-30 combinations instead:
+uv run python run_dcgo_human.py --supra-source all --supra-duplicates keep
+
+# How the names map to older ones. Production matrix cells
+# (scripts/run_production_matrix.py): <layer>_baseline = overall-test;
+# <layer>_paperparity = paper-model + --min-ic 1. Ablation rungs
+# (validation/ablation.py): supra = overall-test (single = the same with
+# --disable-supra-domains); full = paper-model; the other six are custom.
 
 # Other ontologies (see src/ontology_registry.py or --help for all 35)
 uv run python run_dcgo_human.py --ontology subcellular --enable-true-path
@@ -154,6 +174,12 @@ uv run python validation/ablation.py \
     --t1-gaf data/raw/goa_annotations/goa_human.gaf.gz \
     --run-dir results/ablation --n-bootstrap 1000 --n-permutations 200
 
+# The t0 ablation cell end to end (train nine rungs on InterPro 85.0, score).
+# --fdr-threshold 1e-3 makes the FDR sensitivity cell in its own directories
+# (not run yet as of 2026-11-30).
+uv run python scripts/run_t0_interpro_ablation.py --dry-run
+uv run python scripts/run_t0_interpro_ablation.py --fdr-threshold 1e-3 --dry-run
+
 # HPC batch script
 sbatch scripts/run_dcgo_hpc.sh
 ```
@@ -179,14 +205,19 @@ download_data.py → extract_human_interpro.py → run_dcgo_human.py
 `config/settings.py` centralizes dataset URLs and parameters. Note that the
 supported `run_dcgo_human.py` path takes most parameters via CLI flags rather
 than from `Config`. Key defaults:
-- `FDR_THRESHOLD = 0.01` - False discovery rate cutoff
+- `FDR_THRESHOLD = 0.01` - False discovery rate cutoff. Decided 2026-11-30:
+  0.01 stays; the paper's 1e-3 is a sensitivity check only (the human-only
+  universe is far smaller than the paper's all-species one, so 1e-3 costs more
+  power; 0.01 was pre-registered and every committed run uses it).
 - `MIN_PROTEINS_PER_ASSOCIATION = 3` - **not applied by the supported path.**
   `run_dcgo_human.py` keeps an association on FDR significance alone unless
   `--min-support N` is passed. The default is deliberately no filter: the
   emergent domain combinations this method exists to find sit at n = 2-8
   proteins, so a non-zero default would delete them. `--min-support` is applied
   *after* the BH correction, so it never alters the hypothesis family.
-- `MAX_SUPRA_DOMAIN_LENGTH = 3` - Maximum contiguous domain combinations
+- `MAX_SUPRA_DOMAIN_LENGTH = 3` - Maximum number of domains in a supra-domain
+  (a combination of a protein's distinct domains; see `--supra-mode`,
+  `--supra-source` and `--supra-duplicates`)
 - `NUM_CORES = 8` - Parallel processing default
 
 ## Performance Considerations
@@ -199,13 +230,32 @@ For the human path (single machine):
   under the one-sided `greater` test, so it is skipped and BH corrects against
   the full hypothesis count. Human single-domain is 318,749,661 hypotheses of
   which 655,659 are evaluated (**1.6 s**, was 323 s dense); human supra-domain is
-  1,690,803,963 / 3,008,670 (**5.4 s**, was 2,123 s).
+  1,690,803,963 / 3,008,670 (**5.4 s**, was 2,123 s). The supra-domain figures
+  were measured under the earlier `contiguous` mode; `bag` mode (the default
+  since 2026-10-15) makes more combinations. The human GO run of 2026-10-16 in
+  bag mode records 6,514,663,950 hypotheses over the single and supra families
+  together (397,575 features × 16,386 terms), 12,147,980 of them evaluated, and
+  a run time of 16.65 s (`summary.tests`, `tests_evaluated` and
+  `runtime_seconds` in
+  `results/production_2026-10-15/interpro/go_baseline/run_manifest_go.json`).
+  That run predates the supra-domain rule of 2026-11-30 (`--supra-source pfam
+  --supra-duplicates drop`, now the default). Under the rule the same run is
+  373,060,062 hypotheses (22,767 features × 16,386 terms: 19,421 single and
+  3,346 supra), 762,616 evaluated, `runtime_seconds` 2.41 and 11.5 s wall
+  (a verification run of 2026-12-01; its outputs are not kept in the
+  repository, and no production cell has been rerun).
 - **Bottleneck**: the sparse product and the BH sort, both proportional to the
   *co-occurring* pair count rather than the dense product.
 
 Multi-organism runs are implemented — see `MULTISPECIES_BACKGROUND.md`. The
 all-species supra design is 13.1e9 hypotheses, unrunnable densely (~389 GB of
-tables); enumerating co-occurring pairs makes it 9.5M tables and 268 s.
+tables); enumerating co-occurring pairs makes it 9.5M tables and 268 s. Those
+figures are also from `contiguous` mode. In bag mode the all-species GO run of
+2026-10-16 records 46,709,512,352 hypotheses over both families, 41,184,963
+evaluated, 529.5 s
+(`results/production_2026-10-15/interpro/go_allspecies_baseline/run_manifest_go.json`).
+That run also predates the supra-domain rule of 2026-11-30; the all-species
+run has not been repeated under it.
 
 ## Known Limitations
 
@@ -221,14 +271,59 @@ tables); enumerating co-occurring pairs makes it 9.5M tables and 268 s.
   evaluation. The pattern is unchanged under SCOP-superfamily domain keys and
   IEA-inclusive training (`validation/ablation_cells/`). See
   `VALIDATION_PLAN.md` §4 and the committed ablation TSVs.
+- **The default run is not the paper's model, by decision (2026-11-30).** The
+  no-flag run is the `overall-test` configuration: the overall Fisher test
+  alone. The paper's model is the `paper-model` configuration, selected by
+  `--paper-model` (input propagation, relative test, output propagation). Any
+  other mix is `custom`. FDR is 0.01 in both; the paper's 1e-3 is a
+  sensitivity check that has not been run yet.
 - True Path Rule is opt-in (`--enable-true-path`), not part of the default run;
-
-  it now errors out for ontologies with no hierarchy instead of silently
+  it errors out for ontologies with no hierarchy instead of silently
   skipping. **It is propagation and nothing else.** The parental-background
   filter it used to run alongside for GO is the paper's separate *relative
   inference* (Step 2, vs. the true-path rule at Step 3) and is now
-  `--enable-relative-inference`, available for all 19 ontologies with a
+  `--enable-relative-inference`, available for all 25 ontologies with a
   hierarchy, and it *removes* associations rather than adding them.
+- **h-score and protein-level transfer.** `hyper_score` is the raw, unclipped
+  hypergeometric z-score of the 2013 methods paper, the smaller of the overall
+  and relative scores; it is deliberately not rescaled to the 1–100 range the
+  2023 dcGO paper describes. The p-score transfer in
+  `validation/temporal_benchmark.py` takes one score per domain per term (the
+  largest among the domain's significant descendants), sums over the protein's
+  domains and supra-domains, and min-max scales within the protein. Since
+  2026-11-30 the score summed is the h-score (the paper's Eq. 1). The t0
+  ablation cells committed before that summed −log10(q); the change was made
+  after they were read, so h-score numbers are post hoc. Two cells have been
+  re-scored (`validation/ablation_cells/*_hscore`): the h-score sum gives a
+  slightly lower F_max than −log10(q) (`TODO.md`, "Phase A status
+  (2026-11-30)").
+- **Supra-domains are built from Pfam-matched entries only, by decision
+  (2026-11-30), and every committed supra-domain number predates that.**
+  Under the InterPro key several entries describe one region (a family with
+  the domain inside it, a domain with its homologous superfamily): on the
+  human GO `overall-test` run 65.1% of the 604,124 significant supra-domain
+  associations contained such an overlapping pair and 89.2% were carried by
+  exactly the proteins of one of their own parts. The rule adopted is the
+  commonest published practice and InterPro's own definition of a domain
+  architecture: `--supra-source pfam` (an entry takes part in a combination
+  only where a Pfam signature matches it) plus `--supra-duplicates drop` (a
+  combination carried by exactly the proteins of one of its own parts is not
+  tested). No positional test is used. The same run then tests 3,346
+  combinations instead of 378,154 and reports 6,832 significant supra-domain
+  associations; the 44,442 single-domain ones are unchanged. What remains:
+  (i) entries with no Pfam signature never form a combination, which loses
+  the documented SH3 + P-loop NTPase example; (ii) two different
+  combinations carried by the same proteins are both tested (the 6,832 are
+  4,628 distinct protein-set/term results); (iii) the rule is post hoc with
+  respect to the t0 ablation cells; (iv) nothing has been rerun: the ablation
+  cells, production matrix, surprise ranking, published-dcGO comparison and
+  `results/final` are all from the earlier definition, the drivers report
+  those runs as stale, and the evaluators need `--supra-source all` to score
+  them. See `VALIDATION_PLAN.md` §5 and `TODO.md`, "Phase A status
+  (2026-11-30)".
+- **The `manual` evidence filter is an allow-list.** It excludes IEA and ND,
+  and also the high-throughput codes (HTP, HDA, HMP, HGI, HEP). Whether the
+  last is intended is an open question for the owner.
 - **Relative inference (`--enable-relative-inference`, opt-in) needs the
   `--min-ic` floor to be usable.** The combination matches the paper — BH
   corrects `max(overall_p, relative_p)`, h-score is `min(overall, relative)`,

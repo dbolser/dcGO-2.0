@@ -1,5 +1,35 @@
 # The surprise score: ranking emergent domain-combination predictions
 
+> **Note on the supra-domain rule of 2026-11-30: every number in this
+> document predates it, and none has been regenerated.** Since that date a
+> combination of InterPro entries is formed only from entries that a Pfam
+> signature matches on the protein, and a combination carried by exactly the
+> proteins of one of its own parts is not tested (`run_dcgo_human.py
+> --supra-source pfam --supra-duplicates drop`, the defaults;
+> `VALIDATION_PLAN.md` §5, "D2"). Most of what failure mode 1 below
+> describes is therefore no longer formed.
+>
+> - *Locating constituents.* The overlap behind `distinctness` and
+>   `--max-overlap` takes each constituent's first row on the protein. That
+>   row is now looked for among the rows the run formed combinations from:
+>   the constituent's first Pfam match by default, its first match of any
+>   signature (as before) under `--supra-source all`.
+> - *Ranking an older run.* The script takes `--supra-source {pfam,all}`
+>   (default `pfam`) and stops with a settings mismatch if the run's manifest
+>   records another value. Pass `--supra-source all` for a run made before the
+>   option existed.
+> - *First figures under the rule* (human GO, `overall-test`, a verification
+>   run of 2026-12-01 not kept in the repository): 6,832 supra-domain
+>   associations scored, 21 removed by the overlap filter (overlap > 0.5),
+>   6,811 ranked, 185 emergent at q ≤ 0.05. The 2026-10-15 run of the same
+>   data ranked with `--supra-source all`: 604,124 scored, 360,280 removed,
+>   243,844 ranked, 1,130 emergent.
+> - *A consequence to keep in mind.* A combination is now counted only on
+>   proteins where every constituent is Pfam-matched, while each constituent's
+>   own rate is still taken over every protein carrying the entry. The
+>   parts-only expectation therefore compares the two on different protein
+>   sets.
+
 ## Why
 
 dcGO's distinctive claim is **emergence**: a *combination* of domains predicts a
