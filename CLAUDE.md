@@ -179,6 +179,14 @@ uv run python validation/ablation.py \
 # (run 2026-12-01: validation/ablation_cells/ipr_manual_t0interpro_v3_fdr0.001).
 uv run python scripts/run_t0_interpro_ablation.py --dry-run
 uv run python scripts/run_t0_interpro_ablation.py --fdr-threshold 1e-3 --dry-run
+# D6: train on all species (GOA UniProt 2021-04-08 + InterPro 85.0), evaluate
+# exactly as the human cell (…_v3_allspecies). D7: train with the
+# high-throughput codes (--evidence-filter manual_htp, …_v3_manual_htp).
+# Not yet run; the committed cells also pass the InterPro2GO endpoint:
+# --eval-arg=--interpro2go-t0 --eval-arg=data/raw/interpro_archive/85.0/interpro2go
+# --eval-arg=--interpro2go-t1 --eval-arg=data/raw/interpro2go/interpro2go
+uv run python scripts/run_t0_interpro_ablation.py --species allspecies --dry-run
+uv run python scripts/run_t0_interpro_ablation.py --evidence-filter manual_htp --dry-run
 
 # HPC batch script
 sbatch scripts/run_dcgo_hpc.sh
@@ -355,7 +363,8 @@ unchanged and 333,478 are supra-domain (14,541,186 before)
 - **The `manual` evidence filter is an allow-list.** It excludes IEA and ND,
   and also the high-throughput codes (HTP, HDA, HMP, HGI, HEP). Decided
   2026-12-21: train with and without the high-throughput codes and compare;
-  that needs a new evidence-filter preset, not yet implemented (`TODO.md`).
+  the preset is `manual_htp` (`manual` plus those five codes), not yet run
+  (`TODO.md`).
 - **Relative inference (`--enable-relative-inference`, opt-in) needs the
   `--min-ic` floor to be usable.** The combination matches the paper — BH
   corrects `max(overall_p, relative_p)`, h-score is `min(overall, relative)`,

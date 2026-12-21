@@ -183,8 +183,8 @@ counts or scores supra-domains was rerun under the rule of item 3 on
    (HTP, HDA, HMP, HGI, HEP). On GOA release 205 that is 18,629 annotated
    proteins with the filter as it is, against 18,713 if those codes were
    kept. Decided 2026-12-21 (D7): try both, training with and without the
-   high-throughput codes and comparing. This needs a new evidence-filter
-   preset, not yet implemented (item below).
+   high-throughput codes and comparing. The preset is `manual_htp`
+   (implemented, not yet run; item below).
 6. **`validation/apply_relative_inference.py` and ledger rows B8/B9 retired —
    done (2026-10-15).**
 
@@ -315,9 +315,12 @@ Still open for Phase A:
   `ipr_manual_t0interpro_v3`, both from commit `511e525`; results in the
   first item of this list.
 - [ ] **Train with and without the high-throughput evidence codes (D7,
-  2026-12-21).** Add an evidence-filter preset that is `manual` plus HTP,
-  HDA, HMP, HGI and HEP (not yet implemented), train the same cell with
-  each, and compare. Decided after the cells trained with `manual` had been
+  2026-12-21).** The preset `manual_htp` is `manual` plus HTP, HDA, HMP,
+  HGI and HEP (implemented, not yet run): train the same cell with each
+  (`scripts/run_t0_interpro_ablation.py --evidence-filter manual_htp`,
+  output `…_v3_manual_htp`), and compare. The evaluator takes the same
+  filter, so the no-knowledge cohort is gated on it and is slightly smaller
+  than the `manual` cell's. Decided after the cells trained with `manual` had been
   read, so the comparison is post hoc with respect to them.
 - [ ] **The primary-endpoint tables of the two committed t0 cells predate the
   2026-11-13 retired-id fix, and the result they showed does not survive it.**
@@ -391,11 +394,15 @@ implementation.
   cells the pre-registered rule picks no configuration ("Phase A status",
   item 4). The inputs exist:
   `data/raw/goa_annotations/goa_allspecies_manual_2021.gaf.gz` and
-  `data/interim/protein2ipr_allspecies_t0_2021_ipr85.dat.gz`.
-  `scripts/run_t0_interpro_ablation.py` is hard-wired to human and needs a
-  `--species` option first. Post hoc: the decision to look at all species
-  was made after the human result had been read. Until then `overall-test`
-  stays the default.
+  `data/interim/protein2ipr_allspecies_t0_2021_ipr85.dat.gz`. Implemented,
+  not yet run: `scripts/run_t0_interpro_ablation.py --species allspecies`
+  trains the nine rungs on those files and evaluates exactly as the human
+  cell (`validation/ablation.py --training-interpro/--training-gaf` check
+  the rungs against the training files; transfer, cohort, t0/t1 GAFs and
+  InterPro2GO domain universe stay human). Output
+  `validation/ablation_cells/ipr_manual_t0interpro_v3_allspecies`. Post
+  hoc: the decision to look at all species was made after the human result
+  had been read. Until then `overall-test` stays the default.
 - [ ] **Settle the two open rules of the pre-registered primary endpoint**
   (gap noted under "Pre-registered evaluation" above), before it picks the
   production configuration. Any answer given now comes after the t0 cells
