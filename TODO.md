@@ -423,6 +423,24 @@ implementation.
   `validation/ablation_cells/ipr_manual_t0interpro_v3_allspecies`. Post
   hoc: the decision to look at all species was made after the human result
   had been read. Until then `overall-test` stays the default.
+  **Run 2026-12-21** (commit `10f5593`, 2 h 26 min, 24 GB peak). The
+  evaluation is identical to v3 (same input hashes, cohort, 2,054 added
+  pairs, budget 3,937; the naive rows match byte for byte). Robust: all-
+  species training raises protein-level F_max at IC ≥ 2 in every rung
+  (`overall-test` BP 0.159 → 0.202, MF 0.301 → 0.332, CC 0.142 → 0.206), and
+  the relative test still lowers it (`supra_relative` − `supra` MF −0.065
+  [−0.108, −0.033], BP −0.029 [−0.055, −0.003]); output propagation leaves
+  F_max exactly unchanged. **The primary endpoint cannot be read in this
+  cell:** all-species p-values underflow, so 34,038 `overall-test` rows have
+  q = 0 exactly (18 in the human cell) and `top_by_q` fills the 3,937 budget
+  in InterPro-id order. Random tie-breaks reorder the rungs from seed to
+  seed. The output-propagation rungs also spend the budget on ancestor rows
+  in both cells (human `supra_output` 0.031 is 0.094 counted on direct
+  rows), which is what made D6's one significant difference. Decided
+  2026-12-21: fix the scorer (a real tie-break; the budget counted in direct
+  rows), rescore both cells without retraining, and apply the rule again,
+  falling back to protein-level F_max if it still picks nothing; whether to
+  train on all species by default is decided after that. Post hoc.
 - [ ] **Settle the two open rules of the pre-registered primary endpoint**
   (gap noted under "Pre-registered evaluation" above), before it picks the
   production configuration. Any answer given now comes after the t0 cells

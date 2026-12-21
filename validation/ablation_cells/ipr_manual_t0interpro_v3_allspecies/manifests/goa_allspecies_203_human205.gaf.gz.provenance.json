@@ -1,0 +1,19 @@
+{
+  "base": "data/raw/goa_annotations/goa_allspecies_manual_2021.gaf.gz",
+  "base_sha256": "704ab7eb5db7faf7acba2eed433cea8d77e87770e0c8aa23011182a244a90176",
+  "base_date_generated": "2021-04-08 16:12",
+  "replacement": "data/raw/goa_archive/goa_human.gaf.205.gz",
+  "replacement_sha256": "69ae7d90743400c6519a6bfe3a1b1578476585f151de39323bfd890cbae13d86",
+  "replacement_date_generated": "2021-04-21 13:14",
+  "taxon": "taxon:9606",
+  "replacement_evidence_dropped": [
+    "IEA",
+    "ND"
+  ],
+  "date_generated": "2021-04-21 13:14",
+  "base_rows_kept": 5420572,
+  "base_rows_dropped": 595376,
+  "replacement_rows_kept": 542437,
+  "replacement_rows_dropped": 75919,
+  "replacement_accessions": 18723
+}
