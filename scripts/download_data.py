@@ -266,6 +266,9 @@ def download_one(
     passed them: a new download is checked as the ``.part`` file and deleted on
     a mismatch, and a file already present that fails is moved aside to
     ``<name>.bad`` so the next run fetches it again instead of skipping it.
+    The exception is ``force``: the existing file is not checked, and it is
+    replaced only by a download that passes. If the forced download fails,
+    the existing file is left exactly as it was.
 
     Raises:
         ChecksumError: on a mismatch, after the bad bytes are moved off ``dest``.
