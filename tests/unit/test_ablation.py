@@ -720,22 +720,60 @@ class TestTrainingInputs:
     BASE = ["--t0-gaf", "human_t0.gaf.gz", "--t1-gaf", "human_t1.gaf.gz"]
     BASE += ["--interpro", "human_t0.dat.gz"]
 
+    WIDE = ["--training-interpro", "wide.dat.gz", "--training-gaf", "wide.gaf.gz"]
+
+    @staticmethod
+    def _files(argv):
+        return ab.EvaluationFiles.from_args(ab.build_parser().parse_args(argv))
+
+    @staticmethod
+    def _sha(path):
+        return f"sha:{path}"
+
     def test_by_default_training_read_the_evaluation_files(self):
-        args = ab.build_parser().parse_args(self.BASE)
-        assert ab.training_inputs(args) == (
-            Path("human_t0.dat.gz"),
-            Path("human_t0.gaf.gz"),
-        )
+        files = self._files(self.BASE)
+        assert files.training_interpro == Path("human_t0.dat.gz")
+        assert files.training_gaf == Path("human_t0.gaf.gz")
+        assert files.cohort == Path("human_t0.dat.gz")
+        used = files.inputs_used(self._sha)
+        assert ab.EvaluationFiles.manifest_sha256(used) == {
+            "domain_annotations": "sha:human_t0.dat.gz",
+            "gaf": "sha:human_t0.gaf.gz",
+        }
 
     def test_training_files_are_checked_apart_from_the_evaluation(self):
-        argv = [*self.BASE, "--training-interpro", "wide.dat.gz"]
-        argv += ["--training-gaf", "wide.gaf.gz", "--evidence-filter", "manual_htp"]
+        argv = [*self.BASE, *self.WIDE, "--evidence-filter", "manual_htp"]
+        argv += ["--cohort-interpro", "cohort.dat.gz"]
+        argv += ["--interpro2go-t0", "i2g_t0", "--interpro2go-t1", "i2g_t1"]
         args = ab.build_parser().parse_args(argv)
-        assert ab.training_inputs(args) == (Path("wide.dat.gz"), Path("wide.gaf.gz"))
-        # The evaluation keeps its own files and the requested filter.
-        assert args.interpro == Path("human_t0.dat.gz")
-        assert args.t0_gaf == Path("human_t0.gaf.gz")
+        files = ab.EvaluationFiles.from_args(args)
+        # The evaluation keeps its own files: transfer, cohort, t0/t1, GO.
+        assert files.interpro == Path("human_t0.dat.gz")
+        assert files.cohort_interpro == Path("cohort.dat.gz")
+        assert files.t0_gaf == Path("human_t0.gaf.gz")
         assert args.evidence_filter == "manual_htp"
+        used = files.inputs_used(self._sha)
+        assert used["interpro_sha256"] == "sha:human_t0.dat.gz"
+        assert used["t0_gaf_sha256"] == "sha:human_t0.gaf.gz"
+        assert used["cohort_interpro_sha256"] == "sha:cohort.dat.gz"
+        assert used["interpro2go_t0_sha256"] == "sha:i2g_t0"
+        assert used["interpro2go_t1_sha256"] == "sha:i2g_t1"
+        assert used["go_ontology_file"] == str(args.go_ontology)
+        # The rung manifests are checked against the training files only.
+        assert ab.EvaluationFiles.manifest_sha256(used) == {
+            "domain_annotations": "sha:wide.dat.gz",
+            "gaf": "sha:wide.gaf.gz",
+        }
+        assert set(files.paths()) >= {Path("wide.gaf.gz"), Path("i2g_t1")}
+
+    def test_each_file_is_hashed_once(self):
+        calls = []
+        self._files(self.BASE).inputs_used(lambda p: calls.append(p) or "x")
+        assert len(calls) == len(set(calls))
+
+    def test_without_interpro2go_no_columns_are_recorded_for_it(self):
+        used = self._files(self.BASE).inputs_used(self._sha)
+        assert not [key for key in used if key.startswith("interpro2go")]
 
     def test_a_rung_trained_on_the_training_files_passes(self, tmp_path):
         rung = ab.LADDER[0]
@@ -762,3 +800,139 @@ class TestTrainingInputs:
         ]
         problems = ab.run_setting_mismatches(tmp_path, [rung], expected, human)
         assert sum("sha256" in p for p in problems) == 2
+
+
+class TestTrainingInputProblems:
+    """Training files named apart are still tied to t0."""
+
+    BASE = TestTrainingInputs.BASE
+
+    @staticmethod
+    def _problems(argv, dates, sources):
+        files = TestTrainingInputs._files(argv)
+        return ab.training_input_problems(
+            files, lambda p: dates.get(str(p)), lambda p: sources.get(str(p))
+        )
+
+    def test_the_human_cell_needs_no_check(self):
+        assert self._problems(self.BASE, {}, {}) == []
+
+    def test_same_release_and_no_later_date_passes(self):
+        dates = {
+            "wide.gaf.gz": "2021-04-21 13:14",
+            "human_t0.gaf.gz": "2021-04-21 13:14",
+        }
+        sources = {"wide.dat.gz": "ipr85", "human_t0.dat.gz": "ipr85"}
+        assert (
+            self._problems([*self.BASE, *TestTrainingInputs.WIDE], dates, sources) == []
+        )
+
+    def test_a_training_gaf_after_t0_is_refused(self):
+        dates = {
+            "wide.gaf.gz": "2021-11-09 10:00",
+            "human_t0.gaf.gz": "2021-04-21 13:14",
+        }
+        argv = [*self.BASE, "--training-gaf", "wide.gaf.gz"]
+        (problem,) = self._problems(argv, dates, {})
+        assert "after the t0 GAF" in problem
+
+    def test_an_undated_gaf_is_refused(self):
+        argv = [*self.BASE, "--training-gaf", "wide.gaf.gz"]
+        (problem,) = self._problems(argv, {"human_t0.gaf.gz": "2021-04-21"}, {})
+        assert "no date-generated in wide.gaf.gz" in problem
+
+    def test_transfer_architectures_from_another_release_are_refused(self):
+        # A hand-run evaluation pointing --interpro at the current release.
+        argv = [*self.BASE, "--training-interpro", "wide.dat.gz"]
+        sources = {"wide.dat.gz": "ipr85", "human_t0.dat.gz": "current"}
+        (problem,) = self._problems(argv, {}, sources)
+        assert "different protein2ipr files" in problem
+
+    def test_architectures_without_a_provenance_record_are_refused(self):
+        argv = [*self.BASE, "--training-interpro", "wide.dat.gz"]
+        (problem,) = self._problems(argv, {}, {"wide.dat.gz": "ipr85"})
+        assert "no provenance record" in problem and "human_t0.dat.gz" in problem
+
+
+class TestTrainingLabelLeaks:
+    ASPECT = {"GO:b": "BP", "GO:b1": "BP", "GO:m": "MF", "GO:c": "CC"}
+    PARENTS = {"GO:b1": {"GO:b"}}
+
+    def _ancestors(self, term):
+        return self.PARENTS.get(term, set())
+
+    def test_a_held_out_protein_annotated_in_its_aspect_leaks(self):
+        benchmark = {"BP": {"P1": {"GO:b"}, "P2": {"GO:b"}}, "MF": {"P1": {"GO:m"}}}
+        training = {"P1": {"GO:b1"}, "P2": {"GO:c"}, "P3": {"GO:b"}}
+        leaks = ab.training_label_leaks(
+            training, benchmark, self.ASPECT, self._ancestors
+        )
+        # P1 has a BP label (through its child term); P2 only one in CC; P1's
+        # MF is still unknown to training.
+        assert leaks == {"BP": ["P1"]}
+
+    def test_no_overlap_no_leak(self):
+        benchmark = {"BP": {"P1": {"GO:b"}}, "MF": {}, "CC": {}}
+        assert (
+            ab.training_label_leaks(
+                {"P2": {"GO:b"}}, benchmark, self.ASPECT, self._ancestors
+            )
+            == {}
+        )
+
+
+class TestMatchCell:
+    COLUMNS = ("rung", "interpro_sha256", "t1_gaf_sha256")
+
+    def _cell(self, tmp_path, rows, budgets=None):
+        cell = tmp_path / "cell"
+        cell.mkdir()
+        lines = ["\t".join(self.COLUMNS)] + ["\t".join(row) for row in rows]
+        (cell / "ablation_provenance.tsv").write_text("\n".join(lines) + "\n")
+        if budgets is not None:
+            body = "rung\tmetric\tbudget\n" + "".join(
+                f"single\tprecision\t{b}\n" for b in budgets
+            )
+            (cell / "ablation_domain_centric.tsv").write_text(body)
+        return cell
+
+    def test_the_same_evaluation_inputs_match(self, tmp_path):
+        cell = self._cell(tmp_path, [("single", "a", "t1"), ("supra", "a", "t1")])
+        used = {
+            "interpro_sha256": "a",
+            "t1_gaf_sha256": "t1",
+            "go_ontology_sha256": "g",
+        }
+        problems, unchecked = ab.match_cell_problems(cell, used)
+        assert problems == []
+        # Recorded by this evaluation only, or by neither: said, not refused.
+        assert "go_ontology_sha256" in unchecked and "t0_gaf_sha256" in unchecked
+
+    def test_a_changed_truth_is_refused(self, tmp_path):
+        cell = self._cell(tmp_path, [("single", "a", "t1")])
+        problems, _ = ab.match_cell_problems(
+            cell, {"interpro_sha256": "a", "t1_gaf_sha256": "downloaded-since"}
+        )
+        assert len(problems) == 1 and problems[0].startswith("t1_gaf_sha256")
+
+    def test_a_missing_cell_is_refused(self, tmp_path):
+        problems, _ = ab.match_cell_problems(tmp_path / "nowhere", {})
+        assert problems and "does not exist" in problems[0]
+
+    def test_the_budget_is_the_cells(self, tmp_path):
+        cell = self._cell(tmp_path, [("single", "a", "t1")], budgets=[3937, 3937])
+        assert ab.match_cell_budget(cell) == 3937
+
+    def test_no_table_no_budget(self, tmp_path):
+        assert ab.match_cell_budget(self._cell(tmp_path, [])) is None
+
+    def test_two_budgets_are_refused(self, tmp_path):
+        cell = self._cell(tmp_path, [], budgets=[3937, 4024])
+        with pytest.raises(ValueError, match="not one"):
+            ab.match_cell_budget(cell)
+
+    def test_the_committed_v3_cell_reads(self):
+        cell = _ROOT / "validation/ablation_cells/ipr_manual_t0interpro_v3"
+        assert ab.match_cell_budget(cell) == 3937
+        problems, _ = ab.match_cell_problems(cell, {})
+        assert problems == []

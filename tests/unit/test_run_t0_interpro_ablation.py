@@ -706,16 +706,21 @@ def test_an_allspecies_cell_trains_wide_and_evaluates_as_the_human_cell(
     human, _ = _dry_run([], capsys)
     steps, printed = _dry_run(["--species", "allspecies"], capsys)
 
-    # The human subset (transfer) and the all-species one (training) are both
-    # cut from the archive when absent.
+    # The training GAF is spliced, then the human subset (transfer) and the
+    # all-species one (training) are both cut from the archive when absent.
     assert list(steps) == [
         "verify",
         "extract",
+        "splice",
         "extract_training",
         *runbook.RUNGS,
         "eval",
     ]
     assert steps["extract"] == human["extract"]
+    splice = steps["splice"].split()
+    assert _flag(splice, "--base") == str(runbook.ALLSPECIES_BASE_GAF)
+    assert _flag(splice, "--replacement") == str(runbook.T0_GAF)
+    assert _flag(splice, "--output") == str(runbook.ALLSPECIES_GAF)
     extract = steps["extract_training"].split()
     assert _flag(extract, "--gaf") == str(runbook.ALLSPECIES_GAF)
     assert extract.count("--gaf") == 1
@@ -736,6 +741,8 @@ def test_an_allspecies_cell_trains_wide_and_evaluates_as_the_human_cell(
         assert _flag(evaluate, flag) == _flag(human["eval"], flag)
     assert _flag(evaluate, "--interpro") == str(SUBSET)
     assert "--evidence-filter" not in evaluate
+    # Scored to match the committed human cell: same inputs, same budget.
+    assert _flag(evaluate, "--match-cell") == DEFAULT_EVAL_DIR
     stripped = (
         steps["eval"]
         .replace(
@@ -743,13 +750,35 @@ def test_an_allspecies_cell_trains_wide_and_evaluates_as_the_human_cell(
             f" --training-gaf {runbook.ALLSPECIES_GAF}",
             "",
         )
+        .replace(f" --match-cell {DEFAULT_EVAL_DIR}", "")
         .replace("_allspecies", "")
     )
     assert stripped == human["eval"]
     assert not list(tmp_path.iterdir())
 
 
-def test_a_current_training_subset_is_reused(tmp_path):
+def _spliced(tmp_path, monkeypatch, base_sha=None):
+    """A current spliced training GAF in ``tmp_path`` (sidecar, fake hashes)."""
+    spliced = tmp_path / "spliced.gaf.gz"
+    monkeypatch.setattr(runbook, "ALLSPECIES_GAF", spliced)
+    monkeypatch.setitem(runbook.TRAINING_GAFS, "allspecies", spliced)
+    spliced.write_bytes(b"")
+    base_hash, t0_hash = _fake_hashes((runbook.ALLSPECIES_BASE_GAF, runbook.T0_GAF))
+    runbook.splice_sidecar(spliced).write_text(
+        json.dumps(
+            {
+                "base": str(runbook.ALLSPECIES_BASE_GAF),
+                "base_sha256": base_sha or base_hash,
+                "replacement": str(runbook.T0_GAF),
+                "replacement_sha256": t0_hash,
+            }
+        )
+    )
+    return spliced
+
+
+def test_a_current_training_subset_is_reused(tmp_path, monkeypatch):
+    _spliced(tmp_path, monkeypatch)
     source = tmp_path / "src.dat.gz"
     subset, training = tmp_path / "subset.dat.gz", tmp_path / "wide.dat.gz"
     _cut(subset, source)
@@ -776,7 +805,10 @@ def test_a_current_training_subset_is_reused(tmp_path):
     assert "extract_training" in names(subset)
 
 
-def test_a_finished_allspecies_rung_is_reused_and_a_human_one_is_not(tmp_path):
+def test_a_finished_allspecies_rung_is_reused_and_a_human_one_is_not(
+    tmp_path, monkeypatch
+):
+    _spliced(tmp_path, monkeypatch)
     source = tmp_path / "src.dat.gz"
     subset, training = tmp_path / "subset.dat.gz", tmp_path / "wide.dat.gz"
     _cut(subset, source)
@@ -905,6 +937,7 @@ def test_an_evidence_filter_reaches_every_rung_and_the_evaluator(
 
 
 def test_both_subset_sidecars_are_kept_with_an_allspecies_cell(tmp_path, monkeypatch):
+    _spliced(tmp_path, monkeypatch)
     source = tmp_path / "src.dat.gz"
     subset, training = tmp_path / "subset.dat.gz", tmp_path / "wide.dat.gz"
     _cut(subset, source)
@@ -936,4 +969,73 @@ def test_both_subset_sidecars_are_kept_with_an_allspecies_cell(tmp_path, monkeyp
     assert sidecars == {
         "subset.dat.gz.provenance.json",
         "wide.dat.gz.provenance.json",
+        "spliced.gaf.gz.provenance.json",
     }
+
+
+def test_a_splice_of_other_bytes_is_made_again_with_its_subset(tmp_path, monkeypatch):
+    _spliced(tmp_path, monkeypatch, base_sha="an-older-base")
+    source = tmp_path / "src.dat.gz"
+    subset, training = tmp_path / "subset.dat.gz", tmp_path / "wide.dat.gz"
+    _cut(subset, source)
+    _cut(
+        training,
+        source,
+        (runbook.ALLSPECIES_GAF,),
+        hashes=_fake_hashes((runbook.ALLSPECIES_GAF,)),
+    )
+    names = [
+        name
+        for name, _ in runbook.build_steps(
+            source,
+            subset,
+            tmp_path,
+            tmp_path,
+            species="allspecies",
+            training_subset=training,
+        )
+    ]
+    assert names[:2] == ["splice", "extract_training"]
+
+
+def test_the_training_gaf_is_the_splice_not_the_raw_release():
+    assert runbook.TRAINING_GAFS["allspecies"] == runbook.ALLSPECIES_GAF
+    assert runbook.ALLSPECIES_GAF != runbook.ALLSPECIES_BASE_GAF
+    # A new name: the subset cut by the unspliced release is not overwritten.
+    assert runbook.ALLSPECIES_SUBSET != Path(
+        "data/interim/protein2ipr_allspecies_t0_2021_ipr85.dat.gz"
+    )
+
+
+@pytest.mark.parametrize(
+    "species,evidence,fdr,expected",
+    [
+        ("human", None, None, None),
+        ("allspecies", None, None, runbook.EVAL_DIR),
+        ("human", "manual_htp", None, runbook.EVAL_DIR),
+        ("human", None, 1e-3, None),
+        (
+            "allspecies",
+            None,
+            1e-3,
+            runbook.EVAL_DIR.with_name(runbook.EVAL_DIR.name + "_fdr0.001"),
+        ),
+    ],
+)
+def test_a_training_only_variant_is_scored_to_match_the_human_cell(
+    species, evidence, fdr, expected
+):
+    assert runbook.default_match_cell(species, evidence, fdr) == expected
+    assert runbook.default_match_cell(species, evidence, fdr, Path("ssf")) is None
+
+
+def test_an_evidence_filter_cell_matches_the_human_cell(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    steps, _ = _dry_run(["--evidence-filter", "manual_htp"], capsys)
+    assert _flag(steps["eval"], "--match-cell") == DEFAULT_EVAL_DIR
+    steps, _ = _dry_run([], capsys)
+    assert "--match-cell" not in steps["eval"]
+    steps, _ = _dry_run(
+        ["--evidence-filter", "manual_htp", "--match-cell", "x"], capsys
+    )
+    assert _flag(steps["eval"], "--match-cell") == "x"
