@@ -68,7 +68,9 @@ Options:
     --supra-duplicates STR   'drop' (default) leaves out a combination carried by
                              exactly the proteins of one of its own parts; 'keep'
                              tests it as well
-    --evidence-filter STR    Evidence code filter: 'all', 'manual', 'experimental' (default: manual)
+    --evidence-filter STR    Evidence code filter: 'all', 'manual', 'manual_htp' ('manual'
+                             plus the high-throughput codes HTP/HDA/HMP/HGI/HEP),
+                             'experimental' (default: manual)
     --fdr-threshold FLOAT    FDR significance threshold (default: 0.01)
     --min-support INT        Drop associations with fewer than N supporting proteins, after FDR (default: 0, no filter)
     --min-ic FLOAT           Drop associations whose term's information content is below
@@ -164,6 +166,7 @@ from src.domain_annotation_parser import (
     effective_supra_source,
     repeated_supra_domains,
 )
+from src.goa_parser import EVIDENCE_FILTERS
 from src.hierarchy import (
     PROPAGATION_RELATIONS,
     iter_propagated_term_sets,
@@ -788,8 +791,13 @@ def build_argument_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--evidence-filter",
         default="manual",
-        choices=["all", "manual", "experimental"],
-        help="GO annotation evidence filter (default: manual)",
+        choices=EVIDENCE_FILTERS,
+        help="GO annotation evidence filter (default: manual). 'manual' keeps "
+        "the experimental, computational-analysis, author and curator codes "
+        "and drops IEA, ND and the high-throughput codes; 'manual_htp' is "
+        "'manual' plus the high-throughput codes HTP, HDA, HMP, HGI and HEP; "
+        "'experimental' keeps EXP, IDA, IPI, IMP, IGI and IEP; 'all' does not "
+        "filter. Recorded in the manifest (analysis.thresholds.evidence_filter)",
     )
     parser.add_argument(
         "--fdr-threshold",

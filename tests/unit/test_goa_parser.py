@@ -18,6 +18,10 @@ from src.goa_parser import (
     MANUAL_EVIDENCE,
     ELECTRONIC_EVIDENCE,
     ALL_EVIDENCE,
+    EVIDENCE_FILTERS,
+    EVIDENCE_PRESETS,
+    HIGH_THROUGHPUT_EVIDENCE,
+    MANUAL_HTP_EVIDENCE,
 )
 
 
@@ -370,6 +374,27 @@ class TestParseGoaHuman:
         assert set(parse_goa(file_path, evidence_filter="experimental")) == (
             EXPERIMENTAL_EVIDENCE
         )
+
+    def test_manual_htp_is_manual_plus_the_high_throughput_codes(self, tmp_path):
+        """Decision D7 (2026-12-21): train with and without HTP/HDA/HMP/HGI/HEP."""
+        assert HIGH_THROUGHPUT_EVIDENCE == {"HTP", "HDA", "HMP", "HGI", "HEP"}
+        assert MANUAL_HTP_EVIDENCE == MANUAL_EVIDENCE | HIGH_THROUGHPUT_EVIDENCE
+        file_path = self._one_term_per_code(tmp_path)
+        kept = set(parse_goa(file_path, evidence_filter="manual_htp"))
+        assert kept == MANUAL_HTP_EVIDENCE
+        assert self.GO_EVIDENCE_CODES - kept == {"IEA", "ND"}
+        assert kept - set(parse_goa(file_path, evidence_filter="manual")) == (
+            HIGH_THROUGHPUT_EVIDENCE
+        )
+
+    def test_every_preset_is_offered_by_the_pipeline_and_the_evaluator(self):
+        assert EVIDENCE_FILTERS == ("all", "manual", "manual_htp", "experimental")
+        assert EVIDENCE_PRESETS["all"] is None
+        assert ALL_EVIDENCE >= self.GO_EVIDENCE_CODES
+        from run_dcgo_human import parse_arguments
+
+        args, _ = parse_arguments(["--evidence-filter", "manual_htp"])
+        assert args.evidence_filter == "manual_htp"
 
     def test_the_docstring_names_every_code_manual_keeps_and_drops(self):
         """It said "exclude IEA and ND" while five more codes were dropped."""

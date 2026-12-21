@@ -11,8 +11,8 @@ Evidence Code Categories:
 - Curator statements: IC
 - No biological data: ND (root-only placeholders; only in 'all')
 - Electronic annotation (automated): IEA
-- High-throughput: HTP, HDA, HMP, HGI, HEP (in none of the sets below, so
-  only 'all', which does not filter, keeps them)
+- High-throughput: HTP, HDA, HMP, HGI, HEP (kept by 'manual_htp', which is
+  'manual' plus these five, and by 'all', which does not filter)
 
 Author: dcGO Pipeline
 """
@@ -48,6 +48,10 @@ CURATOR_EVIDENCE = {"IC"}
 # 'all'.
 NO_DATA_EVIDENCE = {"ND"}
 ELECTRONIC_EVIDENCE = {"IEA"}
+# The high-throughput counterparts of the experimental codes (GO's HTP family:
+# inferred from high-throughput experiment / direct assay / mutant phenotype /
+# genetic interaction / expression pattern). 'manual' leaves them out.
+HIGH_THROUGHPUT_EVIDENCE = {"HTP", "HDA", "HMP", "HGI", "HEP"}
 
 # Common evidence code presets
 MANUAL_EVIDENCE = (
@@ -56,6 +60,9 @@ MANUAL_EVIDENCE = (
 NON_IEA_EVIDENCE = (
     EXPERIMENTAL_EVIDENCE | COMPUTATIONAL_EVIDENCE | AUTHOR_EVIDENCE | CURATOR_EVIDENCE
 )
+#: 'manual_htp': 'manual' plus the high-throughput codes (decision D7 of
+#: 2026-12-21: train with and without them and compare).
+MANUAL_HTP_EVIDENCE = NON_IEA_EVIDENCE | HIGH_THROUGHPUT_EVIDENCE
 ALL_EVIDENCE = (
     EXPERIMENTAL_EVIDENCE
     | COMPUTATIONAL_EVIDENCE
@@ -63,7 +70,18 @@ ALL_EVIDENCE = (
     | CURATOR_EVIDENCE
     | NO_DATA_EVIDENCE
     | ELECTRONIC_EVIDENCE
+    | HIGH_THROUGHPUT_EVIDENCE
 )
+
+#: ``--evidence-filter`` presets: name -> the evidence codes kept (``None``:
+#: no filtering). Every ``--evidence-filter`` option takes its choices from here.
+EVIDENCE_PRESETS: Dict[str, Optional[frozenset]] = {
+    "all": None,
+    "manual": frozenset(NON_IEA_EVIDENCE),
+    "manual_htp": frozenset(MANUAL_HTP_EVIDENCE),
+    "experimental": frozenset(EXPERIMENTAL_EVIDENCE),
+}
+EVIDENCE_FILTERS = tuple(EVIDENCE_PRESETS)
 
 
 def has_not_qualifier(qualifier: str) -> bool:
@@ -287,6 +305,8 @@ def parse_goa(
                 (computational analysis); TAS, NAS (author statements) and
                 IC (curator). Drops IEA (electronic), ND (no data) and the
                 high-throughput codes HTP, HDA, HMP, HGI, HEP
+            'manual_htp' - 'manual' plus the high-throughput codes HTP,
+                HDA, HMP, HGI, HEP; still drops IEA and ND
             'experimental' - Keeps EXP, IDA, IPI, IMP, IGI, IEP only (the
                 high-throughput experimental codes are dropped here too)
             An unrecognised preset name is treated as 'manual'.
@@ -296,11 +316,9 @@ def parse_goa(
         Dictionary mapping protein IDs to GO term sets
     """
     # Select evidence codes based on preset
-    evidence_codes = {
-        "all": None,  # No filtering
-        "manual": NON_IEA_EVIDENCE,
-        "experimental": EXPERIMENTAL_EVIDENCE,
-    }.get(evidence_filter, NON_IEA_EVIDENCE)
+    evidence_codes = EVIDENCE_PRESETS.get(evidence_filter, EVIDENCE_PRESETS["manual"])
+    if evidence_codes is not None:
+        evidence_codes = set(evidence_codes)
 
     parser = GOAParser(
         evidence_codes=evidence_codes, aspects=aspects or {"P", "F", "C"}
