@@ -124,6 +124,8 @@ results*_path/*
 # Downloaded raw datasets (large; fetched via scripts/download_data.py)
 data/raw/
 data/interim/
+# Derived data (e.g. the ~53 MB literature embeddings); regenerable, too big for git
+data/processed/
 *.dat.gz
 
 # Run logs are scratch, except the benchmark logs committed as provenance
