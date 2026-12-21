@@ -1,0 +1,172 @@
+rung	metric	value	ci_lo	ci_hi	reference	delta	delta_ci_lo	delta_ci_hi	budget	n_replicates
+single	precision	0.08880182827293504	0.05884380632583461	0.12359143008995337	supra_input_relative	0.017435422702874112	-0.018525168265525634	0.05270838794327135	3003	1000
+single	precision_novel	0.11653813196229648	0.07704357000285143	0.1639218972927227	supra_input_relative	0.020743739438932	-0.029604859860382256	0.06775001844861546	3003	1000
+single	recall	0.13242453748782862	0.08848775828293126	0.18126234172685146	supra_input_relative	0.09250243427458617	0.05966960589445889	0.13304344729734913	3003	1000
+single	precision_at_budget	0.0977620730270907	0.038347324456207095	0.17008790926442516	supra_input_relative	-0.0019609186626600023	-0.07100826166243622	0.056930008123082944	3003	1000
+single	recall_at_budget	0.04040895813047712	0.0126547727823671	0.06915930149984172	supra_input_relative	0.02288218111002921	0.007860946874184854	0.041774609798655105	3003	1000
+single	n_eligible_domains	7066.0			supra_input_relative				3003	0
+single	n_gained_domains	232.0			supra_input_relative				3003	0
+single	n_added_pairs	2054.0			supra_input_relative				3003	0
+single	n_direct_eligible	13599.0			supra_input_relative				3003	0
+single	n_pred_pairs	91290.0			supra_input_relative				3003	0
+single	n_pred_on_gained	3063.0			supra_input_relative				3003	0
+single	n_hit	272.0			supra_input_relative				3003	0
+single	n_hit_at_budget	83.0			supra_input_relative				3003	0
+single	n_unmapped_signatures	0.0			supra_input_relative				3003	0
+supra	precision	0.08880182827293504	0.05884380632583461	0.12359143008995337	supra_input_relative	0.017435422702874112	-0.018525168265525634	0.05270838794327135	3003	1000
+supra	precision_novel	0.11653813196229648	0.07704357000285143	0.1639218972927227	supra_input_relative	0.020743739438932	-0.029604859860382256	0.06775001844861546	3003	1000
+supra	recall	0.13242453748782862	0.08848775828293126	0.18126234172685146	supra_input_relative	0.09250243427458617	0.05966960589445889	0.13304344729734913	3003	1000
+supra	precision_at_budget	0.0977620730270907	0.038347324456207095	0.17008790926442516	supra_input_relative	-0.0019609186626600023	-0.07100826166243622	0.056930008123082944	3003	1000
+supra	recall_at_budget	0.04040895813047712	0.0126547727823671	0.06915930149984172	supra_input_relative	0.02288218111002921	0.007860946874184854	0.041774609798655105	3003	1000
+supra	n_eligible_domains	7066.0			supra_input_relative				3003	0
+supra	n_gained_domains	232.0			supra_input_relative				3003	0
+supra	n_added_pairs	2054.0			supra_input_relative				3003	0
+supra	n_direct_eligible	13599.0			supra_input_relative				3003	0
+supra	n_pred_pairs	91290.0			supra_input_relative				3003	0
+supra	n_pred_on_gained	3063.0			supra_input_relative				3003	0
+supra	n_hit	272.0			supra_input_relative				3003	0
+supra	n_hit_at_budget	83.0			supra_input_relative				3003	0
+supra	n_unmapped_signatures	0.0			supra_input_relative				3003	0
+supra_input	precision	0.08204518430439953	0.05497493365574784	0.11567249552983248	supra_input_relative	0.010678778734338604	-0.025521794827048923	0.04521759672935567	3003	1000
+supra_input	precision_novel	0.10558530986993114	0.07046889876163276	0.15146257042210304	supra_input_relative	0.00979091734656666	-0.04058179769705659	0.055564133748891735	3003	1000
+supra_input	recall	0.13437195715676728	0.09064093570029158	0.1849138300821886	supra_input_relative	0.09444985394352483	0.056874712636331724	0.1378015760214454	3003	1000
+supra_input	precision_at_budget	0.11659192825112108	0.021350420231695314	0.2949861751152073	supra_input_relative	0.016868936561370382	-0.07844027496301138	0.11770567398927602	3003	1000
+supra_input	recall_at_budget	0.012658227848101266	0.0014052435636685119	0.02879400256605359	supra_input_relative	-0.004868549172346642	-0.019302631975044296	0.002148072431192218	3003	1000
+supra_input	n_eligible_domains	7066.0			supra_input_relative				3003	0
+supra_input	n_gained_domains	232.0			supra_input_relative				3003	0
+supra_input	n_added_pairs	2054.0			supra_input_relative				3003	0
+supra_input	n_direct_eligible	43802.0			supra_input_relative				3003	0
+supra_input	n_pred_pairs	99235.0			supra_input_relative				3003	0
+supra_input	n_pred_on_gained	3364.0			supra_input_relative				3003	0
+supra_input	n_hit	276.0			supra_input_relative				3003	0
+supra_input	n_hit_at_budget	26.0			supra_input_relative				3003	0
+supra_input	n_unmapped_signatures	0.0			supra_input_relative				3003	0
+supra_relative	precision	0.09664948453608248	0.03881837113004959	0.16534984489183213	supra_input_relative	0.025283078966021555	-0.003909253489747047	0.05395469629176723	3003	1000
+supra_relative	precision_novel	0.1271186440677966	0.053131242296740204	0.22428031614168686	supra_input_relative	0.03132425154443212	-0.004728495371546438	0.06567851868682363	3003	1000
+supra_relative	recall	0.0365141187925998	0.01266432601927244	0.0652981965075225	supra_input_relative	-0.0034079844206426485	-0.013276840016023887	0.005949577474838558	3003	1000
+supra_relative	precision_at_budget	0.09664948453608248	0.03881837113004959	0.16534984489183213	supra_input_relative	-0.00307350715366822	-0.07102218953889958	0.04645753295876259	3003	1000
+supra_relative	recall_at_budget	0.0365141187925998	0.01266432601927244	0.0652981965075225	supra_input_relative	0.018987341772151896	0.0069143874479482255	0.036103813893186634	3003	1000
+supra_relative	n_eligible_domains	7066.0			supra_input_relative				3003	0
+supra_relative	n_gained_domains	232.0			supra_input_relative				3003	0
+supra_relative	n_added_pairs	2054.0			supra_input_relative				3003	0
+supra_relative	n_direct_eligible	3003.0			supra_input_relative				3003	0
+supra_relative	n_pred_pairs	18886.0			supra_input_relative				3003	0
+supra_relative	n_pred_on_gained	776.0			supra_input_relative				3003	0
+supra_relative	n_hit	75.0			supra_input_relative				3003	0
+supra_relative	n_hit_at_budget	75.0			supra_input_relative				3003	0
+supra_relative	n_unmapped_signatures	0.0			supra_input_relative				3003	0
+supra_output	precision	0.08880182827293504	0.05884380632583461	0.12359143008995337	supra_input_relative	0.017435422702874112	-0.018525168265525634	0.05270838794327135	3003	1000
+supra_output	precision_novel	0.11653813196229648	0.07704357000285143	0.1639218972927227	supra_input_relative	0.020743739438932	-0.029604859860382256	0.06775001844861546	3003	1000
+supra_output	recall	0.13242453748782862	0.08848775828293126	0.18126234172685146	supra_input_relative	0.09250243427458617	0.05966960589445889	0.13304344729734913	3003	1000
+supra_output	precision_at_budget	0.04819277108433735	0.0	0.1825284090909091	supra_input_relative	-0.051530220605413346	-0.1766441413512784	0.07062948558545429	3003	1000
+supra_output	recall_at_budget	0.0019474196689386564	0.0	0.004753015082449787	supra_input_relative	-0.01557935735150925	-0.03382028569060316	0.0	3003	1000
+supra_output	n_eligible_domains	7066.0			supra_input_relative				3003	0
+supra_output	n_gained_domains	232.0			supra_input_relative				3003	0
+supra_output	n_added_pairs	2054.0			supra_input_relative				3003	0
+supra_output	n_direct_eligible	89861.0			supra_input_relative				3003	0
+supra_output	n_pred_pairs	91290.0			supra_input_relative				3003	0
+supra_output	n_pred_on_gained	3063.0			supra_input_relative				3003	0
+supra_output	n_hit	272.0			supra_input_relative				3003	0
+supra_output	n_hit_at_budget	4.0			supra_input_relative				3003	0
+supra_output	n_unmapped_signatures	0.0			supra_input_relative				3003	0
+supra_input_relative	precision	0.07136640557006092	0.030494667478080707	0.12214552726154311	supra_input_relative	0.0	0.0	0.0	3003	1000
+supra_input_relative	precision_novel	0.09579439252336448	0.04270306898451015	0.1669775269954673	supra_input_relative	0.0	0.0	0.0	3003	1000
+supra_input_relative	recall	0.03992210321324245	0.015275287947781716	0.06671368476354675	supra_input_relative	0.0	0.0	0.0	3003	1000
+supra_input_relative	precision_at_budget	0.0997229916897507	0.012768705873072229	0.21235000530954654	supra_input_relative	0.0	0.0	0.0	3003	1000
+supra_input_relative	recall_at_budget	0.017526777020447908	0.0016047747276970296	0.03580867220466027	supra_input_relative	0.0	0.0	0.0	3003	1000
+supra_input_relative	n_eligible_domains	7066.0			supra_input_relative				3003	0
+supra_input_relative	n_gained_domains	232.0			supra_input_relative				3003	0
+supra_input_relative	n_added_pairs	2054.0			supra_input_relative				3003	0
+supra_input_relative	n_direct_eligible	9633.0			supra_input_relative				3003	0
+supra_input_relative	n_pred_pairs	26995.0			supra_input_relative				3003	0
+supra_input_relative	n_pred_on_gained	1149.0			supra_input_relative				3003	0
+supra_input_relative	n_hit	82.0			supra_input_relative				3003	0
+supra_input_relative	n_hit_at_budget	36.0			supra_input_relative				3003	0
+supra_input_relative	n_unmapped_signatures	0.0			supra_input_relative				3003	0
+supra_input_output	precision	0.08204518430439953	0.05497493365574784	0.11567249552983248	supra_input_relative	0.010678778734338604	-0.025521794827048923	0.04521759672935567	3003	1000
+supra_input_output	precision_novel	0.10558530986993114	0.07046889876163276	0.15146257042210304	supra_input_relative	0.00979091734656666	-0.04058179769705659	0.055564133748891735	3003	1000
+supra_input_output	recall	0.13437195715676728	0.09064093570029158	0.1849138300821886	supra_input_relative	0.09444985394352483	0.056874712636331724	0.1378015760214454	3003	1000
+supra_input_output	precision_at_budget	0.046511627906976744	0.0	0.14285714285714285	supra_input_relative	-0.053211363782773954	-0.17458206100983928	0.05929242749731471	3003	1000
+supra_input_output	recall_at_budget	0.0019474196689386564	0.0	0.004753015082449787	supra_input_relative	-0.01557935735150925	-0.03382028569060316	0.0	3003	1000
+supra_input_output	n_eligible_domains	7066.0			supra_input_relative				3003	0
+supra_input_output	n_gained_domains	232.0			supra_input_relative				3003	0
+supra_input_output	n_added_pairs	2054.0			supra_input_relative				3003	0
+supra_input_output	n_direct_eligible	99235.0			supra_input_relative				3003	0
+supra_input_output	n_pred_pairs	99235.0			supra_input_relative				3003	0
+supra_input_output	n_pred_on_gained	3364.0			supra_input_relative				3003	0
+supra_input_output	n_hit	276.0			supra_input_relative				3003	0
+supra_input_output	n_hit_at_budget	4.0			supra_input_relative				3003	0
+supra_input_output	n_unmapped_signatures	0.0			supra_input_relative				3003	0
+supra_relative_output	precision	0.09664948453608248	0.03881837113004959	0.16534984489183213	supra_input_relative	0.025283078966021555	-0.003909253489747047	0.05395469629176723	3003	1000
+supra_relative_output	precision_novel	0.1271186440677966	0.053131242296740204	0.22428031614168686	supra_input_relative	0.03132425154443212	-0.004728495371546438	0.06567851868682363	3003	1000
+supra_relative_output	recall	0.0365141187925998	0.01266432601927244	0.0652981965075225	supra_input_relative	-0.0034079844206426485	-0.013276840016023887	0.005949577474838558	3003	1000
+supra_relative_output	precision_at_budget	0.02158273381294964	0.0	0.05001262626262625	supra_input_relative	-0.07814025787680105	-0.1934853060260476	0.007383067124446436	3003	1000
+supra_relative_output	recall_at_budget	0.0014605647517039922	0.0	0.003450617731082031	supra_input_relative	-0.016066212268743916	-0.034262602596246125	-0.0004877693550009503	3003	1000
+supra_relative_output	n_eligible_domains	7066.0			supra_input_relative				3003	0
+supra_relative_output	n_gained_domains	232.0			supra_input_relative				3003	0
+supra_relative_output	n_added_pairs	2054.0			supra_input_relative				3003	0
+supra_relative_output	n_direct_eligible	16785.0			supra_input_relative				3003	0
+supra_relative_output	n_pred_pairs	18886.0			supra_input_relative				3003	0
+supra_relative_output	n_pred_on_gained	776.0			supra_input_relative				3003	0
+supra_relative_output	n_hit	75.0			supra_input_relative				3003	0
+supra_relative_output	n_hit_at_budget	3.0			supra_input_relative				3003	0
+supra_relative_output	n_unmapped_signatures	0.0			supra_input_relative				3003	0
+full	precision	0.07136640557006092	0.030494667478080707	0.12214552726154311	supra_input_relative	0.0	0.0	0.0	3003	1000
+full	precision_novel	0.09579439252336448	0.04270306898451015	0.1669775269954673	supra_input_relative	0.0	0.0	0.0	3003	1000
+full	recall	0.03992210321324245	0.015275287947781716	0.06671368476354675	supra_input_relative	0.0	0.0	0.0	3003	1000
+full	precision_at_budget	0.028368794326241134	0.008683178902352115	0.0720818644731688	supra_input_relative	-0.07135419736350956	-0.18893295056982062	0.015279992868488433	3003	1000
+full	recall_at_budget	0.0019474196689386564	0.00044031047075566537	0.0040780408629565385	supra_input_relative	-0.01557935735150925	-0.03388540597447032	0.0	3003	1000
+full	n_eligible_domains	7066.0			supra_input_relative				3003	0
+full	n_gained_domains	232.0			supra_input_relative				3003	0
+full	n_added_pairs	2054.0			supra_input_relative				3003	0
+full	n_direct_eligible	26995.0			supra_input_relative				3003	0
+full	n_pred_pairs	26995.0			supra_input_relative				3003	0
+full	n_pred_on_gained	1149.0			supra_input_relative				3003	0
+full	n_hit	82.0			supra_input_relative				3003	0
+full	n_hit_at_budget	4.0			supra_input_relative				3003	0
+full	n_unmapped_signatures	0.0			supra_input_relative				3003	0
+single	emergence_enrichment				supra_input_relative				3003	1000
+single	emergence_n_associations	0.0			supra_input_relative				3003	0
+single	emergence_n_predictions	0.0			supra_input_relative				3003	0
+single	emergence_n_hits	0.0			supra_input_relative				3003	0
+single	emergence_expected_rate	0.0			supra_input_relative				3003	0
+supra	emergence_enrichment	17.9703290251718	11.946743748461738	28.18810949711249	supra_input_relative				3003	1000
+supra	emergence_n_associations	1655.0			supra_input_relative				3003	0
+supra	emergence_n_predictions	13784.0			supra_input_relative				3003	0
+supra	emergence_n_hits	324.0			supra_input_relative				3003	0
+supra	emergence_expected_rate	0.001308017989324323			supra_input_relative				3003	0
+supra_input	emergence_enrichment	12.452057141767463	10.74688748439973	14.259089921165081	supra_input_relative				3003	1000
+supra_input	emergence_n_associations	5053.0			supra_input_relative				3003	0
+supra_input	emergence_n_predictions	41760.0			supra_input_relative				3003	0
+supra_input	emergence_n_hits	1174.0			supra_input_relative				3003	0
+supra_input	emergence_expected_rate	0.0022577013982392445			supra_input_relative				3003	0
+supra_relative	emergence_enrichment	7.4633365521550665	4.649699499300257	20.27044813828848	supra_input_relative				3003	1000
+supra_relative	emergence_n_associations	327.0			supra_input_relative				3003	0
+supra_relative	emergence_n_predictions	2444.0			supra_input_relative				3003	0
+supra_relative	emergence_n_hits	49.0			supra_input_relative				3003	0
+supra_relative	emergence_expected_rate	0.0026863454027869914			supra_input_relative				3003	0
+supra_output	emergence_enrichment	3.6267209391894664	3.2846057566126503	4.050581432822504	supra_input_relative				3003	1000
+supra_output	emergence_n_associations	9746.0			supra_input_relative				3003	0
+supra_output	emergence_n_predictions	66440.0			supra_input_relative				3003	0
+supra_output	emergence_n_hits	2241.0			supra_input_relative				3003	0
+supra_output	emergence_expected_rate	0.009300324309664036			supra_input_relative				3003	0
+supra_input_relative	emergence_enrichment	12.11898241535646	9.201442170099853	16.072354609190537	supra_input_relative				3003	1000
+supra_input_relative	emergence_n_associations	894.0			supra_input_relative				3003	0
+supra_input_relative	emergence_n_predictions	6609.0			supra_input_relative				3003	0
+supra_input_relative	emergence_n_hits	298.0			supra_input_relative				3003	0
+supra_input_relative	emergence_expected_rate	0.0037206117810304456			supra_input_relative				3003	0
+supra_input_output	emergence_enrichment	4.2934374506888435	3.8888882914768717	4.744265557147361	supra_input_relative				3003	1000
+supra_input_output	emergence_n_associations	11628.0			supra_input_relative				3003	0
+supra_input_output	emergence_n_predictions	80057.0			supra_input_relative				3003	0
+supra_input_output	emergence_n_hits	3065.0			supra_input_relative				3003	0
+supra_input_output	emergence_expected_rate	0.008917149072088985			supra_input_relative				3003	0
+supra_relative_output	emergence_enrichment	2.1727033255222308	1.7942285945327008	2.751655599852391	supra_input_relative				3003	1000
+supra_relative_output	emergence_n_associations	1388.0			supra_input_relative				3003	0
+supra_relative_output	emergence_n_predictions	8601.0			supra_input_relative				3003	0
+supra_relative_output	emergence_n_hits	470.0			supra_input_relative				3003	0
+supra_relative_output	emergence_expected_rate	0.025150607586995326			supra_input_relative				3003	0
+full	emergence_enrichment	3.8140805395990136	3.2052871472328133	4.541976527930416	supra_input_relative				3003	1000
+full	emergence_n_associations	2510.0			supra_input_relative				3003	0
+full	emergence_n_predictions	16913.0			supra_input_relative				3003	0
+full	emergence_n_hits	1289.0			supra_input_relative				3003	0
+full	emergence_expected_rate	0.019982158934437243			supra_input_relative				3003	0

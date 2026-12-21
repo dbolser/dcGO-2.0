@@ -1,7 +1,8 @@
 # The surprise score: ranking emergent domain-combination predictions
 
-> **Note on the supra-domain rule of 2026-11-30: every number in this
-> document predates it, and none has been regenerated.** Since that date a
+> **Note on the supra-domain rule of 2026-11-30: every number in the body
+> of this document predates it, and the body has not been rewritten.** The
+> ranking itself was rerun under the rule on 2026-12-01 (figures below). Since that date a
 > combination of InterPro entries is formed only from entries that a Pfam
 > signature matches on the protein, and a combination carried by exactly the
 > proteins of one of its own parts is not tested (`run_dcgo_human.py
@@ -23,7 +24,18 @@
 >   associations scored, 21 removed by the overlap filter (overlap > 0.5),
 >   6,811 ranked, 185 emergent at q ≤ 0.05. The 2026-10-15 run of the same
 >   data ranked with `--supra-source all`: 604,124 scored, 360,280 removed,
->   243,844 ranked, 1,130 emergent.
+>   243,844 ranked, 1,130 emergent. The two are not like for like: the
+>   earlier combinations included overlapping entries and exact repeats.
+> - *Production rerun of 2026-12-01* (`results/production_2026-12-01/surprise/`,
+>   git-ignored and kept on outsee4, like the earlier production
+>   directories). GO reproduces the figures above exactly. EC: 184 scored, 2
+>   removed, 182 ranked, 3 emergent (all at q = 0.049: C2 + protein kinase
+>   and protein kinase + phorbol-ester/DAG-binding → EC 2.7.11.13;
+>   Ser/Thr/Tyr kinase catalytic + fibronectin type III → EC 2.7.10.1),
+>   against 8,637 scored, 7,236 removed, 1,401 ranked and 1 emergent in the EC
+>   table below. The top of the GO
+>   ranking is now led by SPRY + Ig V-set, SAM + fibronectin type III and
+>   SH2 + kinase catalytic, not by the rows in the table below.
 > - *A consequence to keep in mind.* A combination is now counted only on
 >   proteins where every constituent is Pfam-matched, while each constituent's
 >   own rate is still taken over every protein carrying the entry. The

@@ -176,7 +176,7 @@ uv run python validation/ablation.py \
 
 # The t0 ablation cell end to end (train nine rungs on InterPro 85.0, score).
 # --fdr-threshold 1e-3 makes the FDR sensitivity cell in its own directories
-# (not run yet as of 2026-11-30).
+# (run 2026-12-01: validation/ablation_cells/ipr_manual_t0interpro_v3_fdr0.001).
 uv run python scripts/run_t0_interpro_ablation.py --dry-run
 uv run python scripts/run_t0_interpro_ablation.py --fdr-threshold 1e-3 --dry-run
 
@@ -241,9 +241,12 @@ For the human path (single machine):
   That run predates the supra-domain rule of 2026-11-30 (`--supra-source pfam
   --supra-duplicates drop`, now the default). Under the rule the same run is
   373,060,062 hypotheses (22,767 features × 16,386 terms: 19,421 single and
-  3,346 supra), 762,616 evaluated, `runtime_seconds` 2.41 and 11.5 s wall
-  (a verification run of 2026-12-01; its outputs are not kept in the
-  repository, and no production cell has been rerun).
+  3,346 supra), 762,616 evaluated, `runtime_seconds` 2.38 (the production
+  cell of 2026-12-01,
+  `results/production_2026-12-01/interpro/go_baseline/run_manifest_go.json`;
+  a verification run of the same day gave the same counts in 2.41 s).
+  `results/production_2026-12-01/` is git-ignored and kept only on outsee4,
+  like the earlier production directories.
 - **Bottleneck**: the sparse product and the BH sort, both proportional to the
   *co-occurring* pair count rather than the dense product.
 
@@ -254,8 +257,12 @@ figures are also from `contiguous` mode. In bag mode the all-species GO run of
 2026-10-16 records 46,709,512,352 hypotheses over both families, 41,184,963
 evaluated, 529.5 s
 (`results/production_2026-10-15/interpro/go_allspecies_baseline/run_manifest_go.json`).
-That run also predates the supra-domain rule of 2026-11-30; the all-species
-run has not been repeated under it.
+That run also predates the supra-domain rule of 2026-11-30. The production
+matrix of 2026-12-01 repeated it under the rule: 2,258,417,605 hypotheses
+(80,345 features), 2,723,597 evaluated, `runtime_seconds` 150.8; 866,124
+significant associations, of which the 532,646 single-domain ones are
+unchanged and 333,478 are supra-domain (14,541,186 before)
+(`results/production_2026-12-01/interpro/go_allspecies_baseline/run_manifest_go.json`).
 
 ## Known Limitations
 
@@ -267,16 +274,29 @@ run has not been repeated under it.
   relative inference lowers both F_max and AUPRC in most cells when
   added directly to supra. Input propagation substantially rescues configurations
   containing relative inference. No configuration wins every aspect and IC
-  floor, so the primary method remains a decision for an untouched final
-  evaluation. The pattern is unchanged under SCOP-superfamily domain keys and
+  floor. The pattern is unchanged under SCOP-superfamily domain keys and
   IEA-inclusive training (`validation/ablation_cells/`). See
-  `VALIDATION_PLAN.md` §4 and the committed ablation TSVs.
+  `VALIDATION_PLAN.md` §4 and the committed ablation TSVs. The t0 cells were
+  retrained on 2026-12-01 under the supra-domain rule of 2026-11-30
+  (`ipr_manual_t0interpro_v3`, `ipr_manual_t0interpro_v3_fdr0.001`,
+  `ssf_manual_t0interpro_v2`): the single-domain primary endpoint is
+  unchanged; at IC ≥ 2 for BP and MF, supra-domains still do not change
+  F_max significantly and the relative test added to input propagation still
+  lowers it (InterPro key, intervals excluding zero).
+  On these human-only cells the pre-registered decision rule picks no
+  configuration; decided 2026-12-21 to choose from a t0 cell trained on all
+  species instead (post hoc; `TODO.md` P0).
 - **The default run is not the paper's model, by decision (2026-11-30).** The
   no-flag run is the `overall-test` configuration: the overall Fisher test
   alone. The paper's model is the `paper-model` configuration, selected by
   `--paper-model` (input propagation, relative test, output propagation). Any
   other mix is `custom`. FDR is 0.01 in both; the paper's 1e-3 is a
-  sensitivity check that has not been run yet.
+  sensitivity check, run on 2026-12-01
+  (`validation/ablation_cells/ipr_manual_t0interpro_v3_fdr0.001`). It
+  supports keeping 0.01: at 1e-3 the `overall-test` rung recovers fewer of
+  the newly added InterPro2GO pairs (recall 0.132 against 0.172) and its
+  F_max is unchanged within the bootstrap interval. `overall-test` stays the
+  default until the all-species t0 cell is run (decision of 2026-12-21).
 - True Path Rule is opt-in (`--enable-true-path`), not part of the default run;
   it errors out for ontologies with no hierarchy instead of silently
   skipping. **It is propagation and nothing else.** The parental-background
@@ -296,9 +316,13 @@ run has not been repeated under it.
   after they were read, so h-score numbers are post hoc. Two cells have been
   re-scored (`validation/ablation_cells/*_hscore`): the h-score sum gives a
   slightly lower F_max than −log10(q) (`TODO.md`, "Phase A status
-  (2026-11-30)").
+  (2026-11-30)"). The same holds in the cell retrained under the
+  supra-domain rule (`ipr_manual_t0interpro_v3`): F_max is lower with the
+  h-score in 53 of 81 paired comparisons (19 with an interval excluding
+  zero) and higher in 28 (4).
 - **Supra-domains are built from Pfam-matched entries only, by decision
-  (2026-11-30), and every committed supra-domain number predates that.**
+  (2026-11-30); the numbers made before that date describe the earlier
+  combinations.**
   Under the InterPro key several entries describe one region (a family with
   the domain inside it, a domain with its homologous superfamily): on the
   human GO `overall-test` run 65.1% of the 604,124 significant supra-domain
@@ -315,15 +339,23 @@ run has not been repeated under it.
   the documented SH3 + P-loop NTPase example; (ii) two different
   combinations carried by the same proteins are both tested (the 6,832 are
   4,628 distinct protein-set/term results); (iii) the rule is post hoc with
-  respect to the t0 ablation cells; (iv) nothing has been rerun: the ablation
-  cells, production matrix, surprise ranking, published-dcGO comparison and
-  `results/final` are all from the earlier definition, the drivers report
-  those runs as stale, and the evaluators need `--supra-source all` to score
-  them. See `VALIDATION_PLAN.md` §5 and `TODO.md`, "Phase A status
-  (2026-11-30)".
+  respect to the t0 ablation cells. (iv) Rerun under the rule on 2026-12-01:
+  the t0 ablation cells (above), the production matrix, the surprise ranking
+  (GO: 6,811 ranked, 185 emergent), the published-dcGO comparison and the
+  release tables. The scored cells are in `validation/ablation_cells/`; the
+  rest is in `results/production_2026-12-01/` (git-ignored, on outsee4).
+  On the t0 InterPro cell, supra-domain associations predict later curation
+  at 20.2× [13.8, 29.7] the terms' own acquisition rate, on 2,644 scored
+  associations, against 15.0× [14.5, 15.6] on 200,751 under the earlier
+  combinations (not like for like). Still from the earlier definition:
+  `results/final` (the 2026-09-11 build), the committed comparison tables
+  and the older ablation cells; the evaluators need `--supra-source all` to
+  score those runs. See `VALIDATION_PLAN.md` §5 and `TODO.md`, "Phase A
+  status (2026-11-30)".
 - **The `manual` evidence filter is an allow-list.** It excludes IEA and ND,
-  and also the high-throughput codes (HTP, HDA, HMP, HGI, HEP). Whether the
-  last is intended is an open question for the owner.
+  and also the high-throughput codes (HTP, HDA, HMP, HGI, HEP). Decided
+  2026-12-21: train with and without the high-throughput codes and compare;
+  that needs a new evidence-filter preset, not yet implemented (`TODO.md`).
 - **Relative inference (`--enable-relative-inference`, opt-in) needs the
   `--min-ic` floor to be usable.** The combination matches the paper — BH
   corrects `max(overall_p, relative_p)`, h-score is `min(overall, relative)`,
@@ -347,7 +379,9 @@ run has not been repeated under it.
 - The surprise score re-ranks associations that already passed the dcGO FDR
   filter, using the same proteins — it measures internal consistency of the
   evidence, not out-of-sample performance. It is also **not a total order**: on
-  the GO run 9,923 of 10,136 evaluated associations score exactly 0.000, so any
+  the held-out t0 GO run under the earlier combinations 9,923 of 10,136
+  evaluated associations score exactly 0.000 (1,222 of 6,811 on the
+  2026-12-01 production GO ranking), so any
   comparison reaching deeper than its ~213 scored associations is comparing an
   arbitrary tie-break. `validation/temporal_surprise.py` detects this and refuses
   to quote an interval rather than reporting one — see `SURPRISE_SCORE.md`.
@@ -355,7 +389,9 @@ run has not been repeated under it.
   benchmark (§2, `validation/temporal_benchmark.py`), the multi-ontology breadth
   test (§2, `validation/temporal_breadth.py`), the published-dcGO comparison
   (§3, `validation/compare_original_dcgo.py`: precision 0.54–0.63 on the shared
-  SCOP superfamily space; **recall against them is not interpretable** — they
+  SCOP superfamily space in the committed table of 2026-08-04, 0.53–0.62 in
+  the rerun of 2026-12-01, a change from the 2026-10-15 method fixes;
+  **recall against them is not interpretable** — they
   are all-species and 2016, we are human-only and 2026), and the §4 ablation
   with bootstrap CIs and a permutation null (`validation/ablation.py`,
   `validation/resampling.py`). dcGO clears a 100–200-permutation random-domain
@@ -364,7 +400,9 @@ run has not been repeated under it.
   aspects. Still open: score calibration (§5), an untouched evaluation interval.
   See `VALIDATION_PLAN.md`.
 - **The background is human-only by default, and widening it helps** — see
-  `MULTISPECIES_BACKGROUND.md`. `--species allspecies` runs a 1,464,355-protein,
+  `MULTISPECIES_BACKGROUND.md`. `--species allspecies` runs a
+  1,464,355-protein (1,446,274 in the production manifests of 2026-10-15
+  and 2026-12-01),
   9,074-taxon universe. On the held-out 2021→2026 split, with the evaluation
   fixed and only the training universe changed, it wins 8/9 F_max and 9/9 AUPRC
   cells; under `--evidence-filter experimental` it wins 9/9 and 9/9. Two caveats

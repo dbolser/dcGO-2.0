@@ -12,7 +12,7 @@ engineering cleanup: the code runs; this is about showing the results are
 | §0 Pipeline correctness | ✅ done — 4 correctness bugs found & fixed with tests |
 | §1 Reframe InterPro2GO comparison | ✅ done (#14, #15) — ~65% coverage at FDR<0.01 |
 | **§2 Temporal held-out benchmark (CAFA-style)** | ✅ **done (#8)** — 2021→2026 CAFA split; see results below |
-| §3 Compare to original dcGO | ✅ **done (2026-08-04)** — SSF re-keying + published-dcGO join; precision 0.54–0.63, recall uninterpretable (see §3.1) |
+| §3 Compare to original dcGO | ✅ **done (2026-08-04)** — SSF re-keying + published-dcGO join; precision 0.54–0.63, recall uninterpretable (see §3.1); rerun 2026-12-01: single-domain precision 0.53–0.62 (the change comes from the 2026-10-15 method fixes; the supra-domain rule does not touch single domains) |
 | **§4 Current component ablation + uncertainty** | ✅ **done (2026-10-05)** — nine current-code configurations, 1,000 paired bootstraps, 200 permutations; rerun with the `replaced_by` input remap + SSF/IEA robustness cells |
 | **§5 Pre-paper method decisions** | 🟡 partly done (2026-08-05) — shrinkage removed, True Path background fixed, BH families split, `--min-support` added; minimum-support *policy* still open |
 | **Untouched evaluation axis** | ✅ **done (2026-08-05)** — mouse, matched 2021→2026 window; performance improves in all 9 cells. Nested human split (205→215→current) in progress |
@@ -898,6 +898,19 @@ make ≥10 calls, median precision is 0.549 (IQR 0.455–0.634); only 2 have zer
 agreement and 7 exceed 0.8 — disagreement is spread, not concentrated in a few
 pathological families.
 
+*Rerun of 2026-12-01* (production matrix from commit `511e525`, SUPERFAMILY
+key, `manual` evidence;
+`results/production_2026-12-01/dcgo_comparison/dcgo_comparison_*_manual.tsv`,
+git-ignored, on outsee4). The single-domain input is not the one above: the
+method fixes of 2026-10-15 changed it to 7,556 significant single-domain
+pairs, 6,632 of them in the shared space. Primary variant: theirs 46,789,
+shared 3,488, precision 0.526, recall 0.075, Jaccard 0.070. Across the six
+variants precision runs from 0.526 (FDR < 0.01, published direct) to 0.619
+(FDR < 0.001, direct + inherited), so the low end now falls below the 0.54
+quoted above. Per aspect (primary variant): CC 0.611, MF 0.531, BP 0.487.
+The committed tables (`validation/dcgo_comparison_*_manual.tsv`) are still
+those of 2026-08-04.
+
 #### Where the disagreement actually is
 
 This is the part a set intersection cannot tell you, and it is why the
@@ -969,6 +982,19 @@ order-insensitive variants are reported; the difference is small (0.505 vs
 supra-domain associations agree with the published ones at essentially the same
 rate as our single-domain ones (0.515 vs 0.537)** — the supra-domain machinery
 is not producing a different quality of output from the single-domain path.
+
+*Rerun of 2026-12-01, supra-domains under the rule of 2026-11-30* (§5, "D2";
+the exact-repeat rule is the only part that applies under the SUPERFAMILY
+key). 1,327 combinations observed, 537 of them with a significant
+association; 527 of the 1,327 are also theirs (architecture precision
+0.397); 278 compared on shared GO
+terms, ours 1,711 associations, theirs 14,851, shared 753: **supra precision
+0.440** (0.473 against their direct + inherited), recall 0.051. These are not
+like for like with the 0.515 above, which was computed on the earlier
+contiguous combinations of the 2026-08-04 run, and the comparison of 2026-12-01
+counts 5,534 of their architectures where the table above counts 7,163. On
+the rerun, supra-domain associations agree with theirs less often than
+single-domain ones (0.440 against 0.526).
 
 #### Verdict: §3 is closed for GO, on the `sf` half of their domain space
 
@@ -1468,7 +1494,7 @@ record `Evidence codes: ALL`. A runbook rerun would therefore cut the subsets
 and retrain again. The own-cohort sensitivity is the same command
 without `--cohort-interpro` and with `--n-permutations 0`.
 
-FDR sensitivity (added 2026-11-30; **not run yet**). The runbook takes
+FDR sensitivity (added 2026-11-30; **run 2026-12-01**, results below). The runbook takes
 `--fdr-threshold X` and then trains every rung at that threshold in its own
 directories, so the cell neither replaces the 0.01 cell nor resumes from it:
 
@@ -1487,21 +1513,85 @@ are merged over the whole significant set. On the 2026-10-16 runs, of the
 rows that survive the cut, `association_score` differs in 1.2–5.9% and
 `annotation_type` in 0.2–8.4%, across the four output-propagation rungs.
 The h-score transfer reads `association_score` for those rungs. The 0.01 cell
-it is compared with should come from the same code revision; which cell that
-is has not been chosen.
+it is compared with should come from the same code revision: it is
+`ipr_manual_t0interpro_v3`, trained from the same commit (`511e525`, clean
+tree) on the same day.
 
-Supra-domain rule (added 2026-11-30; **no cell rerun yet**). The runbook's
+*Result (2026-12-01).* At 1e-3 fewer associations pass (single domains
+27,431 against 37,511; `overall-test` with supra-domains 31,152 against
+43,304), and the primary-endpoint budget falls from 3,937 to 3,003. Recall
+here is the share of the newly added InterPro2GO pairs a rung recovers;
+precision is the share of its predicted pairs, on domains that gained at
+least one pair, that are among the added pairs.
+
+| rung | recall, 1e-3 / 0.01 | precision, 1e-3 / 0.01 | precision at the budget, 1e-3 / 0.01 | hits, 1e-3 / 0.01 |
+|---|---|---|---|---|
+| `supra` (`overall-test`; equal to `single`) | 0.132 / 0.172 | 0.089 / 0.084 | 0.098 / 0.084 | 272 / 354 |
+| `supra_input` | 0.134 / 0.171 | 0.082 / 0.075 | — | — |
+| `supra_input_relative` (= `full` except at the budget, where `full` is 0.028 / 0.024) | 0.040 / 0.052 | 0.071 / 0.079 | 0.100 / 0.105 | 82 / 106 |
+
+F_max of `supra` (h-score transfer) moves by at most 0.012 at IC 0 and
+IC ≥ 2 (IC ≥ 2: BP 0.162 [0.133, 0.198] against 0.159, MF 0.303 [0.250, 0.369]
+against 0.301; IC 0: CC 0.322 against 0.333). Supra-domain emergence
+enrichment is 18.0× [11.9, 28.2] on 1,655 scored associations, against
+20.2× [13.8, 29.7] on 2,644. Adding the relative test to input propagation
+still lowers F_max at IC ≥ 2 with intervals excluding zero (BP −0.038
+[−0.059, −0.019], MF −0.048 [−0.082, −0.013]). So 1e-3 loses about a
+quarter of the recovered pairs and gains nothing measurable; it supports
+keeping 0.01 (§5, D4).
+
+Supra-domain rule (added 2026-11-30; **rerun 2026-12-01**, results below). The runbook's
 rung commands name neither `--supra-source` nor `--supra-duplicates`, so a
 rerun trains every rung under today's defaults (combinations from
 Pfam-matched entries, exact repeats dropped; §5, "D2"). Rungs trained before
 are treated as stale and retrained in place. With no directories given the
 runbook trains in `results/ablation-t0interpro/ipr_manual_v3` and scores to
-`validation/ablation_cells/ipr_manual_t0interpro_v3`, a cell that does not
-exist yet. It refuses to score into a cell whose rungs were made under other
+`validation/ablation_cells/ipr_manual_t0interpro_v3`. It refuses to score into a cell whose rungs were made under other
 supra-domain settings, which is every committed cell, and `--eval-arg` may
 not redirect the evaluator's `--run-dir` or `--output-dir`. To score an
 existing InterPro-key run as it was trained, pass `--supra-source all` to the
 evaluator.
+
+*Cells retrained under the rule (2026-12-01).* Three cells, each nine rungs
+trained on GOA 205 + InterPro 85.0 from commit `511e525` with a clean tree,
+`manual` evidence, 1,000 bootstrap replicates. Every rung manifest records
+`supra_duplicates drop` and `supra_source` `pfam` (InterPro key) or `all`
+(SUPERFAMILY key, where the Pfam clause does not apply). The cells they
+replace, scored with the same h-score transfer, are given beside them; the
+supra-domain figures were made under the earlier combinations and are not
+like for like.
+
+| cell | key, FDR | combinations formed → tested | replaces |
+|---|---|---|---|
+| `validation/ablation_cells/ipr_manual_t0interpro_v3` | InterPro, 0.01 | 11,333 → 2,826 | `ipr_manual_t0interpro_v2_hscore` |
+| `validation/ablation_cells/ipr_manual_t0interpro_v3_fdr0.001` | InterPro, 1e-3 | 11,333 → 2,826 | — (FDR sensitivity, above) |
+| `validation/ablation_cells/ssf_manual_t0interpro_v2` | SUPERFAMILY, 0.01 | 2,244 → 1,251 | `ssf_manual_t0interpro_hscore` |
+
+- *Primary endpoint (single domains).* Unchanged: the rows of
+  `ipr_manual_t0interpro_v3` equal those of `ipr_manual_t0interpro_v2_hscore`
+  exactly (budget 3,937; 2,054 added pairs on 232 of 7,066 eligible
+  domains), and `ssf_manual_t0interpro_v2` again has 15 added pairs on 2
+  domains and 0 hits. Input propagation plus the relative test against input
+  propagation alone: precision +0.004 [−0.027, +0.041], precision at the
+  budget +0.001 [−0.061, +0.100], recall −0.119 [−0.166, −0.079].
+- *Supra-domain endpoint, emergence enrichment* (hits among carriers
+  unannotated at t0, divided by the number expected from each term's own
+  acquisition rate; scored associations are those with at least one such
+  carrier), `supra` rung: InterPro key **20.2× [13.8, 29.7]** on 2,644 scored
+  of 5,793 significant, against 15.0× [14.5, 15.6] on 200,751 of 443,972;
+  SUPERFAMILY key **9.3× [6.4, 14.0]** on 1,643 of 2,751, against 13.5×
+  [10.2, 17.8] on 2,804. The `full` rung: 3.9× [3.3, 4.4] (InterPro) and
+  2.2× [1.9, 2.6] (SUPERFAMILY), against 3.2× and 2.7×.
+- *F_max at IC ≥ 2, `supra` minus `single`* (paired bootstrap over proteins):
+  InterPro BP −0.002 [−0.007, 0.004], MF 0.000 [−0.001, 0.006];
+  SUPERFAMILY BP 0.003 [−0.004, 0.013], MF −0.005 [−0.015, 0.013]. None
+  excludes zero, as in the cells replaced.
+- *F_max at IC ≥ 2, relative test added to input propagation*: InterPro BP
+  −0.026 [−0.047, −0.007], MF −0.045 [−0.079, −0.014], both excluding zero
+  as before; SUPERFAMILY BP −0.009 [−0.036, 0.013], MF −0.020 [−0.069,
+  0.013], neither excluding zero.
+
+The decision these cells feed is in §5, "Owner's decisions of 2026-12-21".
 
 ## 5. Decisions to settle before writing the paper
 
@@ -1552,6 +1642,8 @@ per association in `validation/temporal_surprise_associations.tsv`.
       `--paper-model`. Both are rungs of the §4 ablation (`supra` and `full`).*
 - [ ] **Species scope.** Human-only reduces statistical power. State this as a
       deliberate scope choice, or extend to a multi-species run for the paper.
+      *2026-12-21 (D6, end of §5): the production configuration is to be
+      chosen from a t0 ablation cell trained on all species, not yet run.*
 - [ ] **Significance vs. effect size.** The human run does ~1.7 B domain×GO tests
       and keeps 165,823 at FDR<0.01 — many on thin evidence (low `n_observations`).
       Decide and document a minimum-evidence / effect-size floor
@@ -1575,8 +1667,11 @@ in `TODO.md`, "Phase A status (2026-11-30)". The owner's decisions of
   (`ipr_manual_t0interpro_v2`, `ssf_manual_t0interpro`) were re-scored on
   2026-11-30 into `ipr_manual_t0interpro_v2_hscore` and
   `ssf_manual_t0interpro_hscore`: the h-score sum gives a slightly lower F_max
-  than −log10(q) (table in `TODO.md`, "Phase A status"). The runs behind the
-  other six cells and the top-level `validation/ablation_metrics.tsv` carry
+  than −log10(q) (table in `TODO.md`, "Phase A status"). The cell retrained
+  under the supra-domain rule on 2026-12-01 (`ipr_manual_t0interpro_v3`)
+  shows the same: F_max lower with the h-score in 53 of 81 paired
+  comparisons (19 with an interval excluding zero), higher in 28 (4). The
+  runs behind the other six cells and the top-level `validation/ablation_metrics.tsv` carry
   the old 1–100 score, which the evaluator refuses.
 - **D2, overlapping InterPro entries in supra-domains.** Under the InterPro
   key a combination is formed only from entries that a Pfam signature matches
@@ -1584,7 +1679,9 @@ in `TODO.md`, "Phase A status (2026-11-30)". The owner's decisions of
   its own parts is not tested. Decided after the first measurements below;
   the practice it follows, the other rules measured and what it loses are in
   "D2: published practice, the rules compared, and the decision". Post hoc
-  with respect to the t0 cells already read; nothing has been rerun under it.
+  with respect to the t0 cells already read. Everything that counts or
+  scores supra-domains was rerun under it on 2026-12-01 (§4, "Cells
+  retrained under the rule"; "Effect in the pipeline" below).
 - **D3, default run.** The no-flag default is kept and named. A configuration
   name depends only on the three hierarchy stages: `overall-test` (none on:
   the overall Fisher test alone), `paper-model` (input propagation, relative
@@ -1598,8 +1695,10 @@ in `TODO.md`, "Phase A status (2026-11-30)". The owner's decisions of
 - **D4, FDR.** 0.01 stays the threshold; 1e-3, the paper's value, is run as a
   sensitivity check. Reason: the human-only universe is far smaller than the
   paper's all-species one, so 1e-3 costs more power here; 0.01 was
-  pre-registered and every committed run uses it. The 1e-3 ablation cell has
-  not been run; the command is at the end of §4 ("FDR sensitivity"). (§3.1 already
+  pre-registered and every committed run uses it. The 1e-3 ablation cell was
+  run on 2026-12-01 and supports keeping 0.01: it recovers about a quarter
+  fewer of the newly added InterPro2GO pairs and gains nothing measurable
+  (§4, "FDR sensitivity"). D4 stands. (§3.1 already
   reports the published-dcGO comparison at both thresholds.)
 - **D5, h-score scale.** `hyper_score` is the raw, unclipped hypergeometric
   z-score of the 2013 methods paper (`docs/1471-2105-14-S3-S9.pdf`). The 2023
@@ -1775,9 +1874,14 @@ No positional test is added. The flags are `--supra-source {pfam,all}` and
 `keep` gives the combinations as before.
 
 *Effect in the pipeline.* Runs of 2026-12-01 on the working tree (not
-committed; no production cell was rerun). Every count equals the scratch
-measurement, and the significant combination associations are the same set,
-pair for pair.
+committed). Every count equals the scratch measurement, and the significant
+combination associations are the same set, pair for pair. The production
+matrix of the same day (`results/production_2026-12-01/`, commit `511e525`,
+clean tree; git-ignored and kept on outsee4, like the earlier production
+directories) reproduces the rows checked against it: human GO default, SSF
+key, EC and `paper-model`; the t0 row is reproduced by the retrained
+ablation cell `ipr_manual_t0interpro_v3`. The all-species row is from that
+matrix.
 
 | run | proteins | combinations: formed → tested | significant: single | significant: combination |
 |---|---:|---|---:|---:|
@@ -1790,6 +1894,7 @@ pair for pair.
 | human GO, `--domain-key ssf` (repeat rule only) | 12,300 | 2,367 → 1,327 | 7,556 | 3,130 |
 | human EC, the default | 3,704 | 7,285 → 886 | 2,475 | 184 |
 | human GO, `paper-model` with `--min-ic 1`, the default | 18,867 | 21,644 → 3,346 | 30,307 | 3,063 |
+| all-species GO, the default (2026-12-01 production matrix) | 1,446,274 | 93,476 → 40,878 | 532,646 | 333,478 |
 
 The "before" row is byte-identical to
 `results/production_2026-10-15/interpro/go_baseline`, and the single-entry
@@ -1833,11 +1938,42 @@ quoted above (6,239 and 3,017), which included the positional rule.
   Pfam-matched, while its parts' single-entry features cover every protein
   with the entry. The surprise score's parts-only expectation therefore
   compares the two on different protein sets.
-- Not measured: the all-species universe, and any vocabulary other than GO
-  and EC.
-- Not rerun: the t0 ablation cells, the 1e-3 sensitivity cell, the production
-  matrix, the surprise ranking, the §3 comparison and `results/final`
-  (`TODO.md`, "Phase A status (2026-11-30)").
+- Run but not reported here: the other vocabularies. All 63 matrix cells
+  were rerun under the rule in each domain key (`matrix_interpro.log`: 63
+  ran, 0 failed); only GO and EC are summarised. The all-species GO
+  universe was run on 2026-12-01 (table above; 14,541,186 significant
+  combination associations under the earlier combinations, 333,478 now).
+- Rerun on 2026-12-01: the t0 ablation cells, the 1e-3 sensitivity cell,
+  the production matrix, the surprise ranking (GO: 6,811 ranked, 185
+  emergent; EC: 182 ranked, 3 emergent) and the §3 comparison (§3.1).
+  `results/final` was not replaced: the release tables of the rerun are in
+  `results/production_2026-12-01/final/` (`TODO.md`, "Phase A status
+  (2026-11-30)").
+
+### Owner's decisions of 2026-12-21
+
+Taken after the cells of 2026-12-01 had been read; tracked in `TODO.md`.
+
+- **D6, production configuration.** On the human-only t0 cells the
+  pre-registered rule (`TODO.md`, "Pre-registered evaluation") picks no
+  configuration. In the paired test no rung's precision at the fixed budget
+  is significantly above the best (relative test plus output propagation is
+  significantly below it, −0.071 [−0.165, −0.005]), and the highest point estimate, input propagation plus the relative test
+  (0.105 [0.023, 0.219]), is contradicted by the secondary endpoint: adding
+  the relative test to input propagation lowers F_max at IC ≥ 2 with
+  intervals excluding zero (§4 above), which the rule does not allow. The
+  owner noted that every ablation cell trains on human proteins only,
+  whereas the paper trains on all species. Decision: run
+  the t0 ablation cell trained on all species first and choose the default
+  from it; until then `overall-test` stays the default and the human cells
+  are recorded as inconclusive for this choice. Choosing to look at all
+  species after seeing the human result is post hoc, and is to be reported
+  as such.
+- **D7, high-throughput evidence codes.** `manual` also excludes HTP, HDA,
+  HMP, HGI and HEP. Decision: try both, training with and without them and
+  comparing. This needs a new evidence-filter preset, not yet implemented.
+- **D8, the tables of 2026-10-07 that current code cannot reproduce.**
+  Deprioritised: left as they are, no action.
 
 ---
 

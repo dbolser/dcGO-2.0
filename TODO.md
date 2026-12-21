@@ -47,9 +47,17 @@ visible.
 ND)" understates what the filter removes. `manual` is an allow-list
 (`src/goa_parser.py`) and also leaves out the high-throughput codes HTP, HDA,
 HMP, HGI and HEP. Every committed cell trained with `manual` was trained that
-way. Whether
-excluding the high-throughput codes is intended is the owner's call (see
-Phase A status, item 5).
+way. The owner decided on 2026-12-21 (D7) to train with and without the
+high-throughput codes and compare (Phase A status, item 5).
+
+*Gap noted 2026-12-21, after the cells retrained on 2026-12-01 were read
+(same status):* the text above does not say which species the training set
+covers. Every ablation cell trains on human proteins only (the t0 cells
+with `manual` evidence; `ipr_all`/`ssf_all` with all evidence); the paper trains on all species. On the human-only cells the
+decision rule picks no configuration (Phase A status, item 4, D6), and the
+owner decided to choose from a t0 cell trained on all species. That choice
+was made after the human result had been read, so it is post hoc and must
+be reported as such.
 
 *Gap noted 2026-11-30, same status:* "bag-of-domains supra-domains" is all
 the text above fixes about how a supra-domain is built. On 2026-11-30 the
@@ -67,8 +75,10 @@ under the old and the new rule.
 ## Phase A status (2026-11-30)
 
 The six items of `REVIEW_2026-10-15.md` §5 "Phase A — fix the method", with
-the owner's decisions of 2026-11-30 (D1–D5). Measurements behind item 3 are
-in `VALIDATION_PLAN.md` §5.
+the owner's decisions of 2026-11-30 (D1–D5) and 2026-12-21 (D6–D8).
+Measurements behind item 3 are in `VALIDATION_PLAN.md` §5. Everything that
+counts or scores supra-domains was rerun under the rule of item 3 on
+2026-12-01 (results under "Still open for Phase A", first item).
 
 1. **h-score — done (2026-10-15), scale decided (D5).** `hyper_score` is the
    hypergeometric z-score, (observed − expected) / standard deviation, the
@@ -87,7 +97,7 @@ in `VALIDATION_PLAN.md` §5.
    changed 2026-11-30 (`validation/temporal_benchmark.py`,
    `validation/ablation.py`). Post hoc; see the gap note above.
 3. **Supra-domain construction — decided (D2) and implemented 2026-11-30;
-   nothing rerun yet.** Done 2026-10-15: a combination is any 2 or 3 distinct
+   rerun 2026-12-01.** Done 2026-10-15: a combination is any 2 or 3 distinct
    domain ids on one protein (`--supra-mode bag`, the default), so a domain
    can no longer be paired with itself; position is not used, so no gap rule
    applies; the mode is recorded in the manifest
@@ -131,7 +141,7 @@ in `VALIDATION_PLAN.md` §5.
    associations beside 37,511 single-entry ones. What the rule loses, the
    other rules measured and the sources are in `VALIDATION_PLAN.md` §5. Post
    hoc; see the gap note above.
-4. **Default run and FDR — decided (D3, D4).**
+4. **Default run and FDR — decided (D3, D4, D6).**
    - D3: the no-flag default stays, and now has a name. A run's configuration
      name depends only on the three hierarchy stages: `overall-test` (none
      on: the overall Fisher test alone, the no-flag run), `paper-model` (all
@@ -148,45 +158,103 @@ in `VALIDATION_PLAN.md` §5.
    - D4: FDR 0.01 stays the threshold; 1e-3 (the paper's value) is a
      sensitivity check. Reason: the human-only universe is far smaller than
      the paper's all-species one, so 1e-3 costs more power here; 0.01 was
-     pre-registered and every committed run uses it. **The 1e-3 ablation
-     sensitivity has not been run.** The command is
-     `uv run python scripts/run_t0_interpro_ablation.py --fdr-threshold 1e-3`
-     (add `--dry-run` to print the commands only); it trains and scores a
-     separate cell, `validation/ablation_cells/ipr_manual_t0interpro_v3_fdr0.001`.
+     pre-registered and every committed run uses it. The 1e-3 ablation
+     sensitivity was run on 2026-12-01
+     (`validation/ablation_cells/ipr_manual_t0interpro_v3_fdr0.001`, same
+     commit as the 0.01 cell `ipr_manual_t0interpro_v3`) and supports keeping
+     0.01; D4 stands. Figures under "Still open for Phase A", first item.
+   - D6 (2026-12-21): on the human-only t0 cells the decision rule picks no
+     configuration. In the paired test no rung's precision at the fixed
+     budget is significantly above the best (one, relative test plus output
+     propagation, is significantly below it: −0.071 [−0.165, −0.005]); the
+     highest point estimate (input propagation plus the relative test,
+     0.105 [0.023, 0.219]) is contradicted by the secondary endpoint, since
+     adding the relative test to input propagation lowers F_max at IC ≥ 2
+     with intervals excluding zero (BP −0.026 [−0.047, −0.007], MF −0.045
+     [−0.079, −0.014]), which the rule does not allow. The human cells are
+     recorded as inconclusive for this choice. The owner noted that every
+     ablation cell trains on human proteins only, whereas
+     the paper trains on all species, and decided to run the t0 ablation
+     cell trained on all species first and to choose the default from it
+     (P0 below). Post hoc: decided after the human result was read. Until
+     then `overall-test` stays the default.
 5. **`ND` dropped from the `manual` evidence filter — done (2026-10-15).**
    Found on 2026-11-30: the filter also leaves out the high-throughput codes
    (HTP, HDA, HMP, HGI, HEP). On GOA release 205 that is 18,629 annotated
    proteins with the filter as it is, against 18,713 if those codes were
-   kept. **Owner's call: is excluding high-throughput evidence intended?**
+   kept. Decided 2026-12-21 (D7): try both, training with and without the
+   high-throughput codes and comparing. This needs a new evidence-filter
+   preset, not yet implemented (item below).
 6. **`validation/apply_relative_inference.py` and ledger rows B8/B9 retired —
    done (2026-10-15).**
 
 Still open for Phase A:
 
-- [ ] **Rerun everything that counts or scores supra-domains under the rule
-  of 2026-11-30 (item 3). None of the following has been rerun**, so every
-  committed combination count, and every score that includes supra-domains,
-  is from the earlier definition:
-  - the t0 ablation cells (`scripts/run_t0_interpro_ablation.py`). With no
-    directories given it trains a new cell in
-    `results/ablation-t0interpro/ipr_manual_v3` and scores to
-    `validation/ablation_cells/ipr_manual_t0interpro_v3`; it refuses the
-    committed cells as `--eval-dir`, and with the old `--run-dir` its
-    `--dry-run` marks all nine rungs of
-    `results/ablation-t0ipr-2026-10-15/ipr_manual` stale;
-  - the 1e-3 FDR sensitivity cell (item 4), from the same code revision as
-    the 0.01 cell it is compared with;
-  - the production matrix (`scripts/run_production_matrix.py`): all 63 cells
-    in each of the `interpro`, `ssf` and `pfam` roots of
-    `results/production_2026-10-15/` are reported STALE (neither reused nor
-    overwritten), so the rerun needs a new `--output-root`;
-  - the surprise ranking, and the tables of `SURPRISE_SCORE.md`;
-  - the §3 comparison with the published dcGO on combinations (under the
-    SUPERFAMILY key only the repeat rule applies);
-  - `results/final` (`scripts/build_domain2ontology.py`, which does not
-    record which supra-domain rule a cell was made under).
+- [x] **Rerun everything that counts or scores supra-domains under the rule
+  of 2026-11-30 (item 3) — done 2026-12-01.** Three chains ran side by side
+  from commit `511e525` with a clean tree, 07:40–12:22 GMT, every step with
+  exit status 0 (`results/production_2026-12-01/chain.log`). That directory
+  is git-ignored and kept only on outsee4, like the earlier production
+  directories; the three new ablation cells are under
+  `validation/ablation_cells/`. Figures given beside the old ones were made
+  under different combination rules and are not like for like.
+  - *t0 ablation cells* (`scripts/run_t0_interpro_ablation.py`):
+    `ipr_manual_t0interpro_v3` (FDR 0.01), `ipr_manual_t0interpro_v3_fdr0.001`
+    and `ssf_manual_t0interpro_v2`, all nine rungs, every manifest recording
+    `supra_source` (`pfam` under the InterPro key, `all` under SUPERFAMILY)
+    and `supra_duplicates drop`. Under the InterPro key 11,333 combinations
+    are formed and 2,826 tested; under SUPERFAMILY 2,244 and 1,251.
+    - Primary endpoint (newly added InterPro2GO pairs, single domains): the
+      rows of `ipr_manual_t0interpro_v3` equal those of
+      `ipr_manual_t0interpro_v2_hscore` exactly (budget 3,937; 2,054 added
+      pairs), so the rule did not move it. Under SUPERFAMILY, again 15 added
+      pairs on 2 domains and 0 hits, as in `ssf_manual_t0interpro_hscore`.
+    - Supra-domain endpoint, emergence enrichment (hits among carriers
+      unannotated at t0, divided by the number expected from the term's own
+      acquisition rate), `overall-test` rung: InterPro key 20.2× [13.8,
+      29.7] on 2,644 scored associations (of 5,793 significant), against
+      15.0× [14.5, 15.6] on 200,751 (of 443,972) in
+      `ipr_manual_t0interpro_v2_hscore` (15.4× on 211,704 in
+      `ipr_manual_t0interpro_v2`). SUPERFAMILY key 9.3× [6.4, 14.0] on 1,643,
+      against 13.5× [10.2, 17.8] on 2,804 in `ssf_manual_t0interpro_hscore`
+      (13.6× on 2,954 in `ssf_manual_t0interpro`). An association is scored
+      when it predicts its term for at least one carrier lacking it at t0.
+    - F_max at IC ≥ 2, supra-domains minus single domains (paired bootstrap
+      over proteins): InterPro key BP −0.002 [−0.007, 0.004], MF 0.000
+      [−0.001, 0.006]; SUPERFAMILY key BP 0.003 [−0.004, 0.013], MF −0.005
+      [−0.015, 0.013]. None excludes zero, as before.
+    - Relative test added to input propagation, F_max at IC ≥ 2: InterPro
+      key BP −0.026 [−0.047, −0.007], MF −0.045 [−0.079, −0.014], both
+      excluding zero (as in the earlier cells); SUPERFAMILY key BP −0.009
+      [−0.036, 0.013], MF −0.020 [−0.069, 0.013], neither excluding zero.
+  - *1e-3 FDR sensitivity cell* (item 4): budget 3,003 against 3,937. The
+    `overall-test` rung recovers 272 newly added pairs against 354 (recall
+    0.132 against 0.172), at precision 0.089 against 0.084; with input
+    propagation and the relative test, recall 0.040 against 0.052. F_max of
+    `overall-test` at IC ≥ 2: BP 0.162 against 0.159, MF 0.303 against
+    0.301. Emergence enrichment 18.0× [11.9, 28.2] on 1,655 scored. So 1e-3
+    loses recall and gains nothing measurable: 0.01 stays (D4).
+  - *Production matrix* (`scripts/run_production_matrix.py`): 63 cells in
+    each of the `interpro`, `ssf` and `pfam` roots of
+    `results/production_2026-12-01/`, none failed. Human GO `overall-test`:
+    44,442 single-domain and 6,832 supra-domain significant associations
+    (604,124 supra-domain before); 373,060,062 hypotheses, 762,616
+    evaluated. All-species GO `overall-test`: 532,646 single (unchanged) and
+    333,478 supra-domain (14,541,186 before). Every count of the
+    verification runs in `VALIDATION_PLAN.md` §5 that was checked is
+    reproduced.
+  - *Surprise ranking*: GO 6,832 scored, 21 removed by the overlap filter,
+    6,811 ranked, 185 emergent at q ≤ 0.05; EC 184, 2, 182, 3. The tables
+    in the body of `SURPRISE_SCORE.md` are not rewritten.
+  - *Comparison with the published dcGO* (SUPERFAMILY key): single-domain
+    precision (share of our pairs also called by them) 0.526, recall 0.075,
+    on 7,556 significant single-domain pairs; supra-domain precision 0.440
+    on 278 combinations. The committed tables of 2026-08-04 give 0.537 and
+    0.515 (709 combinations); `VALIDATION_PLAN.md` §3.1.
+  - *Release tables*: 63 cells in `results/production_2026-12-01/final/`.
+    `results/final` was not replaced and is still the 2026-09-11 build.
 
-  Until then an existing run is scored by passing `--supra-source all` to the
+  An older run is still scored by passing `--supra-source all` to the
   evaluator (`--supra-duplicates keep` for
   `validation/compare_original_dcgo.py`); without it the evaluators stop with
   a settings mismatch. Spelling out `--supra-source all --supra-duplicates
@@ -226,18 +294,31 @@ Still open for Phase A:
   these cells. Both were trained before the supra-domain rule of 2026-11-30,
   so they describe the earlier combinations (for the InterPro cell the
   evaluator needs `--supra-source all`); the cells retrained under the rule
-  carry both scores again.
+  carry both scores again. Same tally in them (2026-12-01): InterPro key
+  (`ipr_manual_t0interpro_v3`) F_max lower with the h-score in 53 of 81, 19
+  significantly, 4 significantly higher; area under the precision–recall
+  curve lower in 70, 36 significantly, 2 significantly higher. FDR 1e-3 cell
+  F_max 48 of 81, 9, 2; area 67, 33, 4. SUPERFAMILY key
+  (`ssf_manual_t0interpro_v2`) identical to `ssf_manual_t0interpro_hscore`.
 - [ ] **Decide what to do with the cells that cannot be re-scored.** The runs
   behind the other six committed cells, and behind the top-level
   `validation/ablation_metrics.tsv`, still carry the old 1–100 score, which
   the evaluator refuses. Rerun them, or keep them as −log10(q)-only
-  historical cells.
+  historical cells. Those that are the 2026-10-07 cells fall under D8
+  (2026-12-21, below): left as they are.
 - [ ] **Re-score the §2 table** (`validation/temporal_benchmark_metrics.tsv`).
   It was produced on −log10(p), the old default of
   `validation/temporal_benchmark.py`; the default is now the h-score.
-- [ ] **Run the 1e-3 FDR sensitivity cell** (command in item 4), and choose
+- [x] **Run the 1e-3 FDR sensitivity cell** (command in item 4), and choose
   the 0.01 cell it is compared with: both should come from the same code
-  revision.
+  revision. Done 2026-12-01: `ipr_manual_t0interpro_v3_fdr0.001` against
+  `ipr_manual_t0interpro_v3`, both from commit `511e525`; results in the
+  first item of this list.
+- [ ] **Train with and without the high-throughput evidence codes (D7,
+  2026-12-21).** Add an evidence-filter preset that is `manual` plus HTP,
+  HDA, HMP, HGI and HEP (not yet implemented), train the same cell with
+  each, and compare. Decided after the cells trained with `manual` had been
+  read, so the comparison is post hoc with respect to them.
 - [ ] **The primary-endpoint tables of the two committed t0 cells predate the
   2026-11-13 retired-id fix, and the result they showed does not survive it.**
   `ablation_domain_centric.tsv` in `ipr_manual_t0interpro_v2` and
@@ -261,9 +342,15 @@ Still open for Phase A:
     primary endpoint cannot be evaluated on this key.
   So the pre-registered decision rule has no winner on its primary endpoint at
   present, and the statement that the relative test wins it should not be
-  quoted.
-- [ ] **The cells committed on 2026-10-07 can no longer be reproduced by any
-  current tool.** `validation/ablation_metrics.tsv` and five cells under
+  quoted. The cells retrained on 2026-12-01 under the supra-domain rule give
+  the same primary-endpoint rows (`ipr_manual_t0interpro_v3` equals
+  `ipr_manual_t0interpro_v2_hscore`; `ssf_manual_t0interpro_v2` equals
+  `ssf_manual_t0interpro_hscore`). The owner recorded the human cells as
+  inconclusive for the choice of configuration on 2026-12-21 (D6, item 4).
+- [x] **The cells committed on 2026-10-07 can no longer be reproduced by any
+  current tool.** Decided 2026-12-21 (D8): deprioritised; the tables and
+  gates are left as they are, and no action is planned. The finding:
+  `validation/ablation_metrics.tsv` and five cells under
   `validation/ablation_cells/` predate the removal of `ND` from the `manual`
   filter and the corrected transfer (2026-10-15): the cohort is now 318 / 441 /
   466 proteins (BP / MF / CC) against 298 / 406 / 436 committed. Four drivers
@@ -299,6 +386,16 @@ implementation.
 
 ## P0 — publication blockers
 
+- [ ] **Run the t0 ablation cell trained on all species, and choose the
+  default configuration from it (D6, 2026-12-21).** On the human-only t0
+  cells the pre-registered rule picks no configuration ("Phase A status",
+  item 4). The inputs exist:
+  `data/raw/goa_annotations/goa_allspecies_manual_2021.gaf.gz` and
+  `data/interim/protein2ipr_allspecies_t0_2021_ipr85.dat.gz`.
+  `scripts/run_t0_interpro_ablation.py` is hard-wired to human and needs a
+  `--species` option first. Post hoc: the decision to look at all species
+  was made after the human result had been read. Until then `overall-test`
+  stays the default.
 - [ ] **Settle the two open rules of the pre-registered primary endpoint**
   (gap noted under "Pre-registered evaluation" above), before it picks the
   production configuration. Any answer given now comes after the t0 cells
@@ -348,10 +445,11 @@ implementation.
   endpoint, the secondary endpoint breaking ties). The candidates are the
   named configurations of "Phase A status" item 4: `overall-test` (ablation
   rung `supra`), `paper-model` (rung `full`), or a `custom` mix (the other
-  rungs). Not yet possible, for two reasons: the two open rules of the
-  primary endpoint (first item of this list), and the t0 cells not yet
-  retrained under the supra-domain rule of 2026-11-30 ("Phase A status",
-  item 3). Supra-domains
+  rungs). Not yet possible: the two open rules of the primary endpoint
+  (second item of this list) are unsettled, and on the human-only t0 cells,
+  retrained under the supra-domain rule on 2026-12-01, the rule picks no
+  configuration; the choice waits for the all-species cell (first item, D6).
+  Supra-domains
   are judged by the association-level endpoint (temporal enrichment), not by
   protein-level F_max: a supra-domain association rarely changes a protein's
   ranked term list, so the ablation's small protein-level effect is
