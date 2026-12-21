@@ -27,6 +27,8 @@ from pathlib import Path
 from loguru import logger
 import sys
 
+from src.goa_parser import EVIDENCE_FILTERS
+
 logger.remove()
 logger.add(sys.stderr, level="INFO")
 
@@ -96,7 +98,7 @@ def main():
     parser.add_argument(
         "--evidence-filter",
         default="manual",
-        choices=["all", "manual", "experimental"],
+        choices=EVIDENCE_FILTERS,
         help="Evidence filter used to select the protein set (default: manual)",
     )
     parser.add_argument(
