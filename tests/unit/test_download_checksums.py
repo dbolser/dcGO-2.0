@@ -86,3 +86,105 @@ class TestInterpro85Group:
             for name in downloader.DATASET_GROUPS["interpro-85"]
         }
         assert names == {"protein2ipr.dat.gz", "interpro2go", "entry.list"}
+
+
+class _FakeResponse:
+    """Stand-in for a streamed ``requests`` response carrying ``body``."""
+
+    def __init__(self, body: bytes):
+        self.body = body
+        self.headers = {"Content-Length": str(len(body))}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def raise_for_status(self):
+        pass
+
+    def iter_content(self, chunk_size):
+        yield self.body
+
+
+class TestDownloadOneVerifiesBeforePlacing:
+    """A pinned file that fails its check never stays at the path later steps
+    read: a new download is checked before the rename, and a file already
+    present is moved aside so the next run fetches it again."""
+
+    BODY = b"protein2ipr bytes\n"
+
+    @pytest.fixture
+    def fetch(self, downloader, monkeypatch):
+        def fake_get(url, stream, timeout):
+            return _FakeResponse(self.BODY)
+
+        monkeypatch.setattr(downloader.requests, "get", fake_get)
+
+    def test_good_download_is_placed(self, downloader, fetch, tmp_path):
+        dest = tmp_path / "protein2ipr.dat.gz"
+        digest = hashlib.md5(self.BODY).hexdigest()
+        assert downloader.download_one(
+            "https://example.invalid/x",
+            dest,
+            force=False,
+            timeout=1,
+            size_bytes=len(self.BODY),
+            checksum=("md5", digest),
+        )
+        assert dest.read_bytes() == self.BODY
+        assert not dest.with_suffix(".gz.part").exists()
+
+    def test_bad_checksum_leaves_nothing_at_dest(self, downloader, fetch, tmp_path):
+        dest = tmp_path / "protein2ipr.dat.gz"
+        with pytest.raises(downloader.ChecksumError):
+            downloader.download_one(
+                "https://example.invalid/x",
+                dest,
+                force=False,
+                timeout=1,
+                checksum=("md5", "00" * 16),
+            )
+        assert not dest.exists()
+        assert not dest.with_suffix(".gz.part").exists()
+
+    def test_bad_size_leaves_nothing_at_dest(self, downloader, fetch, tmp_path):
+        dest = tmp_path / "protein2ipr.dat.gz"
+        with pytest.raises(downloader.ChecksumError):
+            downloader.download_one(
+                "https://example.invalid/x",
+                dest,
+                force=False,
+                timeout=1,
+                size_bytes=len(self.BODY) + 1,
+            )
+        assert not dest.exists()
+        assert not dest.with_suffix(".gz.part").exists()
+
+    def test_bad_existing_file_is_moved_aside(self, downloader, tmp_path):
+        dest = tmp_path / "protein2ipr.dat.gz"
+        dest.write_bytes(b"truncated")
+        with pytest.raises(downloader.ChecksumError):
+            downloader.download_one(
+                "https://example.invalid/x",
+                dest,
+                force=False,
+                timeout=1,
+                checksum=("md5", "00" * 16),
+            )
+        assert not dest.exists()
+        assert dest.with_suffix(".gz.bad").read_bytes() == b"truncated"
+
+    def test_good_existing_file_is_kept(self, downloader, tmp_path):
+        dest = tmp_path / "protein2ipr.dat.gz"
+        dest.write_bytes(self.BODY)
+        digest = hashlib.md5(self.BODY).hexdigest()
+        assert not downloader.download_one(
+            "https://example.invalid/x",
+            dest,
+            force=False,
+            timeout=1,
+            checksum=("md5", digest),
+        )
+        assert dest.read_bytes() == self.BODY

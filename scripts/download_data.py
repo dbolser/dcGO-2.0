@@ -234,14 +234,57 @@ def verify_size(path: Path, size_bytes: int) -> None:
     print(f"  ✔ size verified: {size_bytes:,} bytes")
 
 
-def download_one(url: str, dest: Path, *, force: bool, timeout: int) -> bool:
-    """Download ``url`` to ``dest``. Returns True if a download happened."""
+def verify_pins(
+    path: Path,
+    *,
+    size_bytes: int | None = None,
+    checksum: tuple[str, str] | None = None,
+) -> None:
+    """Check ``path`` against whichever of the size and checksum pins are set.
+
+    Raises:
+        ChecksumError: on a mismatch.
+    """
+    if size_bytes is not None:
+        verify_size(path, size_bytes)
+    if checksum is not None:
+        verify_checksum(path, checksum)
+
+
+def download_one(
+    url: str,
+    dest: Path,
+    *,
+    force: bool,
+    timeout: int,
+    size_bytes: int | None = None,
+    checksum: tuple[str, str] | None = None,
+) -> bool:
+    """Download ``url`` to ``dest``. Returns True if a download happened.
+
+    With ``size_bytes`` or ``checksum`` set, ``dest`` only ever holds bytes that
+    passed them: a new download is checked as the ``.part`` file and deleted on
+    a mismatch, and a file already present that fails is moved aside to
+    ``<name>.bad`` so the next run fetches it again instead of skipping it.
+
+    Raises:
+        ChecksumError: on a mismatch, after the bad bytes are moved off ``dest``.
+    """
     dest.parent.mkdir(parents=True, exist_ok=True)
 
     if dest.exists() and not force:
         print(
             f"  ✔ already present, skipping: {dest} ({_human_size(dest.stat().st_size)})"
         )
+        # Verify an existing file too: it is exactly the case where silent
+        # corruption (or an older failed run) would otherwise go unnoticed.
+        try:
+            verify_pins(dest, size_bytes=size_bytes, checksum=checksum)
+        except ChecksumError:
+            bad = dest.with_suffix(dest.suffix + ".bad")
+            dest.replace(bad)
+            print(f"  ✘ moved aside to {bad}; rerun to download it again")
+            raise
         return False
 
     tmp = dest.with_suffix(dest.suffix + ".part")
@@ -275,6 +318,9 @@ def download_one(url: str, dest: Path, *, force: bool, timeout: int) -> bool:
                     else:
                         print(f"\r    {_human_size(downloaded)}", end="", flush=True)
             print()
+        # Check before the rename, so a bad download never reaches the path
+        # every later step reads.
+        verify_pins(tmp, size_bytes=size_bytes, checksum=checksum)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -445,14 +491,16 @@ def main() -> int:
 
         print(f"[{name}] {description}")
         try:
-            download_one(url, dest, force=args.force, timeout=args.timeout)
-            # Verify whether or not we just fetched it: these are only set
-            # for immutable-release URLs, and an already-present file is exactly
-            # the case where silent corruption would go unnoticed.
-            if (size_bytes := getattr(ds, "size_bytes", None)) is not None:
-                verify_size(dest, size_bytes)
-            if (expected := ds.checksum_parts()) is not None:
-                verify_checksum(dest, expected)
+            # The pins are only set for immutable-release URLs. download_one
+            # checks them on a new download and on a file already present.
+            download_one(
+                url,
+                dest,
+                force=args.force,
+                timeout=args.timeout,
+                size_bytes=getattr(ds, "size_bytes", None),
+                checksum=ds.checksum_parts(),
+            )
         except (requests.RequestException, OSError, ChecksumError) as exc:
             print(f"  ✘ FAILED: {exc}")
             # Release-stamped URLs (WormBase, FlyBase) break on upstream
