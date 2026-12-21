@@ -80,9 +80,15 @@ def test_the_archive_is_verified_and_the_subset_extracted(tmp_path):
 GAF_HASHES = ("t0-sha", "t1-sha")
 
 
+def _fake_hashes(gafs=runbook.HUMAN_SELECTION):
+    if tuple(gafs) == runbook.HUMAN_SELECTION:
+        return GAF_HASHES
+    return tuple(f"{Path(gaf).name}-sha" for gaf in gafs)
+
+
 @pytest.fixture(autouse=True)
 def _gaf_hashes(monkeypatch):
-    monkeypatch.setattr(runbook, "selection_hashes", lambda: GAF_HASHES)
+    monkeypatch.setattr(runbook, "selection_hashes", _fake_hashes)
 
 
 def _cut(
@@ -597,3 +603,337 @@ def test_a_manifest_without_a_threshold_is_not_a_conflict(tmp_path):
     )
 
     assert runbook.threshold_conflicts(run_dir, eval_dir, fdr_threshold=1e-3) == []
+
+
+# --------------------------------------------------------------------------- #
+# --species allspecies / --evidence-filter: another training universe          #
+# --------------------------------------------------------------------------- #
+def _flag(command, flag):
+    """The value after ``flag`` in a command (list or printed string)."""
+    words = command.split() if isinstance(command, str) else command
+    return words[words.index(flag) + 1]
+
+
+@pytest.mark.parametrize("rung", runbook.RUNGS)
+def test_an_allspecies_rung_changes_only_the_training_inputs(rung):
+    manifest = runbook.MANIFESTS / f"{rung}.json"
+    human = runbook.rung_command(manifest, Path("out") / rung, SUBSET)
+    training = Path("allspecies.dat.gz")
+
+    command = runbook.rung_command(
+        manifest, Path("out") / rung, training, species="allspecies"
+    )
+
+    assert command == [
+        *human[:-4],
+        "--species",
+        "allspecies",
+        "--gaf",
+        str(runbook.ALLSPECIES_GAF),
+        "--interpro",
+        str(training),
+    ]
+    request = runbook.parse_run_request(command[2:])
+    assert request.species == "allspecies"
+    assert request.evidence_filter == "manual"
+
+
+@pytest.mark.parametrize("rung", runbook.RUNGS)
+def test_an_evidence_filter_rung_differs_by_that_flag_alone(rung):
+    manifest = runbook.MANIFESTS / f"{rung}.json"
+    plain = runbook.rung_command(manifest, Path("out") / rung, SUBSET)
+
+    command = runbook.rung_command(
+        manifest, Path("out") / rung, SUBSET, evidence_filter="manual_htp"
+    )
+
+    assert command == [*plain[:-4], "--evidence-filter", "manual_htp", *plain[-4:]]
+    assert runbook.parse_run_request(command[2:]).evidence_filter == "manual_htp"
+
+
+def test_directories_are_named_for_each_setting():
+    base = Path("results/cell")
+    assert runbook.cell_dir(base) == base
+    assert runbook.cell_dir(base, "allspecies") == Path("results/cell_allspecies")
+    assert runbook.cell_dir(base, evidence_filter="manual_htp") == Path(
+        "results/cell_manual_htp"
+    )
+    assert runbook.cell_dir(base, "allspecies", "manual_htp", 1e-3) == Path(
+        "results/cell_allspecies_manual_htp_fdr0.001"
+    )
+    # The threshold alone names a directory as it always has.
+    assert runbook.cell_dir(base, fdr_threshold=1e-3) == runbook.threshold_dir(
+        base, 1e-3
+    )
+
+
+@pytest.mark.parametrize(
+    "argv,suffix",
+    [
+        (["--species", "allspecies"], "_allspecies"),
+        (["--evidence-filter", "manual_htp"], "_manual_htp"),
+        (
+            ["--species", "allspecies", "--fdr-threshold", "1e-3"],
+            "_allspecies_fdr0.001",
+        ),
+        (["--evidence-filter", "manual"], ""),  # the recorded filter: no change
+    ],
+)
+def test_default_directories_follow_the_settings(
+    tmp_path, monkeypatch, capsys, argv, suffix
+):
+    monkeypatch.chdir(tmp_path)
+    steps, _ = _dry_run(argv, capsys)
+
+    assert _flag(steps["eval"], "--run-dir") == DEFAULT_RUN_DIR + suffix
+    assert _flag(steps["eval"], "--output-dir") == DEFAULT_EVAL_DIR + suffix
+    assert _flag(steps["full"], "--output-dir") == f"{DEFAULT_RUN_DIR}{suffix}/full"
+
+
+def test_the_recorded_evidence_filter_given_again_changes_nothing(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    default, _ = _dry_run([], capsys)
+    steps, _ = _dry_run(["--evidence-filter", "manual"], capsys)
+    assert steps == default
+
+
+def test_an_allspecies_cell_trains_wide_and_evaluates_as_the_human_cell(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    human, _ = _dry_run([], capsys)
+    steps, printed = _dry_run(["--species", "allspecies"], capsys)
+
+    # The human subset (transfer) and the all-species one (training) are both
+    # cut from the archive when absent.
+    assert list(steps) == [
+        "verify",
+        "extract",
+        "extract_training",
+        *runbook.RUNGS,
+        "eval",
+    ]
+    assert steps["extract"] == human["extract"]
+    extract = steps["extract_training"].split()
+    assert _flag(extract, "--gaf") == str(runbook.ALLSPECIES_GAF)
+    assert extract.count("--gaf") == 1
+    assert _flag(extract, "--output") == str(runbook.ALLSPECIES_SUBSET)
+    assert _flag(extract, "--source") == str(runbook.ARCHIVE)
+    assert _flag(extract, "--evidence-filter") == "all"
+    for rung in runbook.RUNGS:
+        assert _flag(steps[rung], "--gaf") == str(runbook.ALLSPECIES_GAF)
+        assert _flag(steps[rung], "--interpro") == str(runbook.ALLSPECIES_SUBSET)
+        assert _flag(steps[rung], "--species") == "allspecies"
+
+    # The evaluation is the human cell's, plus the two training files and the
+    # directories; nothing about the cohort, transfer or scoring moves.
+    evaluate = steps["eval"].split()
+    assert _flag(evaluate, "--training-interpro") == str(runbook.ALLSPECIES_SUBSET)
+    assert _flag(evaluate, "--training-gaf") == str(runbook.ALLSPECIES_GAF)
+    for flag in ("--t0-gaf", "--t1-gaf", "--interpro", "--cohort-interpro"):
+        assert _flag(evaluate, flag) == _flag(human["eval"], flag)
+    assert _flag(evaluate, "--interpro") == str(SUBSET)
+    assert "--evidence-filter" not in evaluate
+    stripped = (
+        steps["eval"]
+        .replace(
+            f" --training-interpro {runbook.ALLSPECIES_SUBSET}"
+            f" --training-gaf {runbook.ALLSPECIES_GAF}",
+            "",
+        )
+        .replace("_allspecies", "")
+    )
+    assert stripped == human["eval"]
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_current_training_subset_is_reused(tmp_path):
+    source = tmp_path / "src.dat.gz"
+    subset, training = tmp_path / "subset.dat.gz", tmp_path / "wide.dat.gz"
+    _cut(subset, source)
+    _cut(
+        training,
+        source,
+        (runbook.ALLSPECIES_GAF,),
+        hashes=_fake_hashes((runbook.ALLSPECIES_GAF,)),
+    )
+
+    def names(training_subset):
+        steps = runbook.build_steps(
+            source,
+            subset,
+            tmp_path,
+            tmp_path,
+            species="allspecies",
+            training_subset=training_subset,
+        )
+        return [name for name, _ in steps]
+
+    assert names(training) == [*runbook.RUNGS, "eval"]
+    # Selected by another GAF (the human ones): cut again.
+    assert "extract_training" in names(subset)
+
+
+def test_a_finished_allspecies_rung_is_reused_and_a_human_one_is_not(tmp_path):
+    source = tmp_path / "src.dat.gz"
+    subset, training = tmp_path / "subset.dat.gz", tmp_path / "wide.dat.gz"
+    _cut(subset, source)
+    _cut(
+        training,
+        source,
+        (runbook.ALLSPECIES_GAF,),
+        hashes=_fake_hashes((runbook.ALLSPECIES_GAF,)),
+    )
+    for rung, species in (("single", "allspecies"), ("supra", "human")):
+        command = runbook.rung_command(
+            runbook.MANIFESTS / f"{rung}.json",
+            tmp_path / rung,
+            training if species == "allspecies" else subset,
+            species=species,
+        )
+        (tmp_path / rung).mkdir()
+        (tmp_path / rung / "run_manifest_go.json").write_text(
+            json.dumps(
+                {
+                    "status": "completed",
+                    "command": command,
+                    "parameters": SUPRA_DEFAULTS,
+                }
+            )
+        )
+
+    steps = runbook.build_steps(
+        source,
+        subset,
+        tmp_path,
+        tmp_path,
+        species="allspecies",
+        training_subset=training,
+    )
+    names = [name for name, _ in steps]
+    assert "single" not in names and "supra" in names
+
+
+def test_a_training_subset_needs_another_species(capsys):
+    with pytest.raises(SystemExit):
+        runbook.main(["--dry-run", "--training-subset", "x.dat.gz"])
+    assert (
+        "--training-subset applies to --species allspecies" in capsys.readouterr().err
+    )
+
+
+@pytest.mark.parametrize(
+    "recorded,argv,setting",
+    [
+        ({"species": "human"}, ["--species", "allspecies"], "species human"),
+        ({"species": "allspecies"}, [], "species allspecies"),
+        (
+            {"evidence_filter": "manual"},
+            ["--evidence-filter", "manual_htp"],
+            "evidence_filter manual",
+        ),
+        ({"evidence_filter": "manual_htp"}, [], "evidence_filter manual_htp"),
+    ],
+)
+@pytest.mark.parametrize("where", ["run", "eval"])
+def test_a_cell_on_another_universe_is_never_replaced(
+    tmp_path, capsys, monkeypatch, recorded, argv, setting, where
+):
+    def launched(cmd, **_):
+        raise AssertionError(f"a step was run: {cmd}")
+
+    monkeypatch.setattr(runbook.subprocess, "run", launched)
+    run_dir, eval_dir = tmp_path / "runs", tmp_path / "eval"
+    found = (
+        run_dir / "full" / "run_manifest_go.json"
+        if where == "run"
+        else eval_dir / "manifests" / "full.json"
+    )
+    _recorded_at(found, 0.01, **SUPRA_TODAY, **recorded)
+    argv = [*argv, "--run-dir", str(run_dir), "--eval-dir", str(eval_dir)]
+
+    assert runbook.main(argv) == 2  # refused before any step is run
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"trained with {setting}" in captured.err
+    assert "another species or under another evidence filter" in captured.err
+    assert not (run_dir / "single").exists()
+
+
+@pytest.mark.parametrize(
+    "recorded,argv",
+    [
+        ({"species": "human", "evidence_filter": "manual"}, []),
+        (
+            {"species": "allspecies", "evidence_filter": "manual"},
+            ["--species", "allspecies"],
+        ),
+        (
+            {"species": "human", "evidence_filter": "manual_htp"},
+            ["--evidence-filter", "manual_htp"],
+        ),
+    ],
+)
+def test_a_cell_on_the_same_universe_is_not_refused(tmp_path, capsys, recorded, argv):
+    run_dir, eval_dir = tmp_path / "runs", tmp_path / "eval"
+    _recorded_at(
+        run_dir / "full" / "run_manifest_go.json", 0.01, **SUPRA_TODAY, **recorded
+    )
+    _recorded_at(eval_dir / "manifests" / "full.json", 0.01, **SUPRA_TODAY, **recorded)
+    argv = [*argv, "--run-dir", str(run_dir), "--eval-dir", str(eval_dir)]
+
+    steps, _ = _dry_run(argv, capsys)
+    assert "eval" in steps
+
+
+def test_an_evidence_filter_reaches_every_rung_and_the_evaluator(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    steps, _ = _dry_run(["--evidence-filter", "manual_htp"], capsys)
+
+    for rung in runbook.RUNGS:
+        assert _flag(steps[rung], "--evidence-filter") == "manual_htp"
+        assert _flag(steps[rung], "--gaf") == str(runbook.T0_GAF)
+    assert _flag(steps["eval"], "--evidence-filter") == "manual_htp"
+    # The subset is selected under any evidence, whatever the training filter.
+    assert _flag(steps["extract"], "--evidence-filter") == "all"
+    assert "--training-gaf" not in steps["eval"]
+
+
+def test_both_subset_sidecars_are_kept_with_an_allspecies_cell(tmp_path, monkeypatch):
+    source = tmp_path / "src.dat.gz"
+    subset, training = tmp_path / "subset.dat.gz", tmp_path / "wide.dat.gz"
+    _cut(subset, source)
+    _cut(
+        training,
+        source,
+        (runbook.ALLSPECIES_GAF,),
+        hashes=_fake_hashes((runbook.ALLSPECIES_GAF,)),
+    )
+    run_dir, eval_dir = tmp_path / "runs", tmp_path / "eval"
+    run_dir.mkdir()
+    for rung in runbook.RUNGS:
+        (run_dir / rung).mkdir()
+        (run_dir / rung / "run_manifest_go.json").write_text(
+            json.dumps({"status": "running"})
+        )
+    monkeypatch.setattr(
+        runbook.subprocess,
+        "run",
+        lambda *a, **k: runbook.subprocess.CompletedProcess(a, 0),
+    )
+    argv = ["--source", str(source), "--subset", str(subset)]
+    argv += ["--species", "allspecies", "--training-subset", str(training)]
+    argv += ["--run-dir", str(run_dir), "--eval-dir", str(eval_dir)]
+
+    assert runbook.main(argv) == 0
+
+    sidecars = {p.name for p in (eval_dir / "manifests").glob("*.provenance.json")}
+    assert sidecars == {
+        "subset.dat.gz.provenance.json",
+        "wide.dat.gz.provenance.json",
+    }

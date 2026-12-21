@@ -57,6 +57,32 @@ rungs are scored from is not. Its rows and q-values survive the same cut, while
 ``association_score``, ``annotation_type`` and ``direct_source_term`` are
 merged over the whole significant set and so depend on where it was cut.
 
+``--species allspecies`` (decision D6 of 2026-12-21) widens the *training*
+universe to every species and changes nothing else. Every rung is trained on
+the all-species GAF of 2021-04-08 (GOA UniProt release 203, IEA and ND
+already removed; the rung's own ``--evidence-filter`` is applied on top) and
+the InterPro 85.0 architectures of the proteins it annotates
+(``--training-subset``, cut from the same archive). The evaluation is the
+human cells' own: the same t0 and t1 GAFs, cohort, transfer subset
+(``--subset``: human t0 architectures of every cohort protein), InterPro2GO
+endpoint, budget rule and resampling. The evaluator is told the training
+files apart (``--training-interpro``, ``--training-gaf``) and checks the run
+manifests against them, so the refusal of a rung trained on other inputs
+still holds. Both subsets' provenance sidecars are copied beside the rung
+manifests, and every rung manifest records ``species``.
+
+``--evidence-filter NAME`` trains every rung under that preset instead of the
+one its manifest records (``manual``), e.g. ``manual_htp`` (decision D7:
+``manual`` plus the high-throughput codes HTP, HDA, HMP, HGI and HEP). The
+evaluator takes the same filter, since the no-knowledge cohort and IC are
+built from what training saw; the cohort is therefore the proteins with no
+annotation under that filter, and is not quite the ``manual`` cells' cohort.
+
+Default directories are named for every setting that is not the committed
+cell's: ``<default>[_<species>][_<evidence filter>][_fdr<X>]``. A directory
+that already holds a rung trained on another species or under another
+evidence filter is refused, as one at another FDR threshold is.
+
 Dry run of the whole chain without the archive: pass the current subset as
 ``--source`` (with scratch ``--subset``/``--run-dir``/``--eval-dir``). A wider
 selection filtered out of a file that holds only selected proteins is that
@@ -65,6 +91,8 @@ file again, so it must reproduce the committed ``ipr_manual`` numbers exactly.
     uv run python scripts/run_t0_interpro_ablation.py
     uv run python scripts/run_t0_interpro_ablation.py --dry-run   # print only
     uv run python scripts/run_t0_interpro_ablation.py --fdr-threshold 1e-3
+    uv run python scripts/run_t0_interpro_ablation.py --species allspecies
+    uv run python scripts/run_t0_interpro_ablation.py --evidence-filter manual_htp
 """
 
 from __future__ import annotations
@@ -84,6 +112,7 @@ from src.run_manifest import (  # noqa: E402
     parameter_mismatches,
     sha256_file,
 )
+from src.goa_parser import EVIDENCE_FILTERS  # noqa: E402
 from src.runner import parse_run_request, reuse_problems  # noqa: E402
 from src.universe_provenance import marker_path, read_marker  # noqa: E402
 
@@ -91,8 +120,25 @@ MANIFESTS = REPO / "validation" / "ablation_manifests"
 ARCHIVE = Path("data/raw/interpro_archive/85.0/protein2ipr.dat.gz")
 T0_GAF = Path("data/raw/goa_archive/goa_human.gaf.205.gz")
 T1_GAF = Path("data/raw/goa_annotations/goa_human.gaf.gz")
-#: Selects the subset: any protein either GAF annotates, under any evidence.
+#: Selects a subset: any protein a selecting GAF annotates, under any evidence.
 EVIDENCE_FILTER = "all"
+#: The human subset: every protein the t0 or t1 GAF annotates. It is the
+#: training subset of the human cells and the transfer subset of every cell.
+SUBSET = Path("data/interim/protein2ipr_human_t0_ipr85.dat.gz")
+HUMAN_SELECTION = (T0_GAF, T1_GAF)
+#: ``--species allspecies``: GOA UniProt release 203 (date-generated
+#: 2021-04-08, before the human t0 GAF of 2021-04-21), UniProtKB rows with IEA
+#: and ND removed; the high-throughput codes are still in it, so
+#: ``--evidence-filter`` decides them as for human.
+ALLSPECIES_GAF = Path("data/raw/goa_annotations/goa_allspecies_manual_2021.gaf.gz")
+#: InterPro 85.0 architectures of every protein ALLSPECIES_GAF annotates.
+ALLSPECIES_SUBSET = Path("data/interim/protein2ipr_allspecies_t0_2021_ipr85.dat.gz")
+#: ``--species`` -> the GAF every rung is trained on. Only the training side
+#: changes with it; the evaluation is the human one throughout.
+TRAINING_GAFS = {"human": T0_GAF, "allspecies": ALLSPECIES_GAF}
+#: The species of the committed cells' recorded commands (which name none:
+#: it is run_dcgo_human.py's default).
+DEFAULT_SPECIES = "human"
 #: The committed ipr_manual cell's protein2ipr, whose proteins are the cohort.
 COHORT = Path("data/interim/protein2ipr_human.dat.gz")
 #: Where the cell is trained and evaluated when no directory is given. "v3":
@@ -135,6 +181,26 @@ def threshold_dir(base: Path, fdr_threshold: float | None) -> Path:
     return base.with_name(f"{base.name}_fdr{fdr_threshold!r}")
 
 
+def cell_dir(
+    base: Path,
+    species: str = DEFAULT_SPECIES,
+    evidence_filter: str | None = None,
+    fdr_threshold: float | None = None,
+) -> Path:
+    """``base`` named for every setting that is not the committed cell's.
+
+    ``<base>[_<species>][_<evidence filter>][_fdr<X>]``: a species other than
+    human, an evidence filter other than the recorded one (``None``: the
+    recorded one), an FDR threshold. With none of them, ``base`` itself.
+    """
+    name = base.name
+    if species != DEFAULT_SPECIES:
+        name += f"_{species}"
+    if evidence_filter is not None:
+        name += f"_{evidence_filter}"
+    return threshold_dir(base.with_name(name), fdr_threshold)
+
+
 def with_fdr_threshold(args: list[str], fdr_threshold: float | None) -> list[str]:
     """Pipeline arguments with the FDR threshold set (``None``: unchanged).
 
@@ -151,17 +217,28 @@ def rung_command(
     output_dir: Path,
     interpro: Path,
     fdr_threshold: float | None = None,
+    species: str = DEFAULT_SPECIES,
+    evidence_filter: str | None = None,
 ) -> list[str]:
     """The command a rung's manifest records, re-pointed at t0 inputs.
 
     Only the interpreter (``command[0]``), the ``--output-dir`` value and the
     two input flags change; every analysis flag is the recorded one — except
-    the FDR threshold when ``fdr_threshold`` is given.
+    the FDR threshold when ``fdr_threshold`` is given, and the evidence filter
+    when ``evidence_filter`` is. A species other than human trains on that
+    species' GAF (:data:`TRAINING_GAFS`) and says so with ``--species``, so
+    the run manifest records it. Added flags come last before the inputs, so
+    argparse keeps them over any recorded value.
     """
     args = json.loads(manifest.read_text(encoding="utf-8"))["command"][1:]
     args[args.index("--output-dir") + 1] = str(output_dir)
     args = with_fdr_threshold(args, fdr_threshold)
-    return [sys.executable, *args, "--gaf", str(T0_GAF), "--interpro", str(interpro)]
+    if species != DEFAULT_SPECIES:
+        args += ["--species", species]
+    if evidence_filter is not None:
+        args += ["--evidence-filter", evidence_filter]
+    gaf = TRAINING_GAFS[species]
+    return [sys.executable, *args, "--gaf", str(gaf), "--interpro", str(interpro)]
 
 
 def stale_reasons(output_dir: Path, command: list[str]) -> list[str]:
@@ -239,15 +316,98 @@ def threshold_conflicts(
     return problems
 
 
-def selection_hashes() -> tuple[str, ...] | None:
-    """SHA-256 of the two selecting GAFs, or ``None`` if either is missing.
+def recorded_parameter(manifest: Path, key: str) -> str | None:
+    """A run manifest's ``parameters[key]`` (``None``: no manifest or field)."""
+    if not manifest.exists():
+        return None
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    value = (data.get("parameters") or {}).get(key)
+    return None if value is None else str(value)
+
+
+def universe_conflicts(
+    run_dir: Path,
+    eval_dir: Path,
+    manifests: Path = MANIFESTS,
+    species: str = DEFAULT_SPECIES,
+    evidence_filter: str | None = None,
+) -> list[str]:
+    """Rungs already in ``run_dir``/``eval_dir`` trained on another universe.
+
+    Each rung is trained on ``species`` under ``evidence_filter``, or with no
+    filter given under the one its committed manifest records. A directory
+    holding that rung trained on another species, or under another evidence
+    filter, belongs to another cell, which this run would replace rung by
+    rung; one line per such setting. Unrecorded settings are not checked.
+    """
+    problems = []
+    for rung in RUNGS:
+        want = {
+            "species": species,
+            "evidence_filter": evidence_filter
+            or recorded_parameter(manifests / f"{rung}.json", "evidence_filter"),
+        }
+        for found in (
+            run_dir / rung / manifest_filename("go"),
+            eval_dir / "manifests" / f"{rung}.json",
+        ):
+            for key, value in want.items():
+                have = recorded_parameter(found, key)
+                if value is not None and have is not None and have != value:
+                    problems.append(
+                        f"{found} was trained with {key} {have}; this run {value}"
+                    )
+    return problems
+
+
+def selection_hashes(
+    gafs: tuple[Path, ...] = HUMAN_SELECTION,
+) -> tuple[str, ...] | None:
+    """SHA-256 of the selecting GAFs, or ``None`` if any is missing.
 
     The t1 GAF sits at a current-release path a new download overwrites, so
     a subset is reused only if the GAF *bytes* that selected it are unchanged.
     """
-    if not (T0_GAF.exists() and T1_GAF.exists()):
+    if not all(gaf.exists() for gaf in gafs):
         return None
-    return (sha256_file(T0_GAF), sha256_file(T1_GAF))
+    return tuple(sha256_file(gaf) for gaf in gafs)
+
+
+def subset_is_current(subset: Path, source: Path, gafs: tuple[Path, ...]) -> bool:
+    """Whether ``subset`` is the extraction of ``source`` selected by ``gafs``.
+
+    Read off its provenance marker: the same archive, selecting GAFs (by path
+    and SHA-256) and evidence filter. Otherwise it is cut again.
+    """
+    marker = read_marker(subset)
+    return (
+        subset.exists()
+        and marker is not None
+        and (marker.interpro_source, marker.selection_sources, marker.evidence_filter)
+        == (str(source), tuple(str(gaf) for gaf in gafs), EVIDENCE_FILTER)
+        and marker.selection_sha256 is not None
+        and marker.selection_sha256 == selection_hashes(gafs)
+    )
+
+
+def extract_command(
+    source: Path, gafs: tuple[Path, ...], subset: Path, species: str
+) -> list[str]:
+    """Cut ``subset`` out of ``source``: every protein any of ``gafs`` annotates."""
+    selection = [arg for gaf in gafs for arg in ("--gaf", str(gaf))]
+    species_args = [] if species == DEFAULT_SPECIES else ["--species", species]
+    return [
+        sys.executable,
+        "extract_human_interpro.py",
+        *species_args,
+        "--source",
+        str(source),
+        *selection,
+        "--evidence-filter",
+        EVIDENCE_FILTER,
+        "--output",
+        str(subset),
+    ]
 
 
 def supra_rule_conflicts(
@@ -283,6 +443,16 @@ def supra_rule_conflicts(
     return problems
 
 
+def training_subset_for(
+    species: str, subset: Path, training_subset: Path | None = None
+) -> Path:
+    """The protein2ipr the rungs are trained on: ``subset`` for human, else
+    ``training_subset`` (default :data:`ALLSPECIES_SUBSET`)."""
+    if species == DEFAULT_SPECIES:
+        return subset
+    return training_subset or ALLSPECIES_SUBSET
+
+
 def build_steps(
     source: Path,
     subset: Path,
@@ -292,6 +462,9 @@ def build_steps(
     domain_key: str = "interpro",
     extra_eval_args: tuple[str, ...] = (),
     fdr_threshold: float | None = None,
+    species: str = DEFAULT_SPECIES,
+    evidence_filter: str | None = None,
+    training_subset: Path | None = None,
 ) -> list[tuple[str, list[str]]]:
     """(log name, command) for every step still to run, in order.
 
@@ -300,7 +473,15 @@ def build_steps(
     manifests already carry that flag). ``domain_key`` is passed to the
     evaluator so it reads the rung files the pipeline names after the key.
     ``fdr_threshold`` sets every rung's FDR threshold; the evaluator takes no
-    threshold (it scores whatever rows the rungs wrote).
+    threshold (it scores whatever rows the rungs wrote). ``evidence_filter``
+    sets every rung's evidence filter and the evaluator's.
+
+    ``subset`` holds the human t0 architectures the evaluator transfers
+    through. With ``species`` other than human the rungs are trained on
+    ``training_subset`` instead (default :data:`ALLSPECIES_SUBSET`), cut from
+    the same ``source`` and selected by that species' GAF; the evaluator then
+    checks the rungs against the training files, and transfers and scores
+    exactly as for a human cell.
     """
     steps = []
     if source == ARCHIVE:
@@ -310,43 +491,46 @@ def build_steps(
                 [sys.executable, "scripts/download_data.py", "--group", "interpro-85"],
             )
         )
-    marker = read_marker(subset)
-    extracting = not (
-        subset.exists()
-        and marker is not None
-        and (marker.interpro_source, marker.selection_sources, marker.evidence_filter)
-        == (str(source), (str(T0_GAF), str(T1_GAF)), EVIDENCE_FILTER)
-        and marker.selection_sha256 is not None
-        and marker.selection_sha256 == selection_hashes()
-    )
-    if extracting:
+    cutting = not subset_is_current(subset, source, HUMAN_SELECTION)
+    if cutting:
         steps.append(
-            (
-                "extract",
-                [
-                    sys.executable,
-                    "extract_human_interpro.py",
-                    "--source",
-                    str(source),
-                    "--gaf",
-                    str(T0_GAF),
-                    "--gaf",
-                    str(T1_GAF),
-                    "--evidence-filter",
-                    EVIDENCE_FILTER,
-                    "--output",
-                    str(subset),
-                ],
-            )
+            ("extract", extract_command(source, HUMAN_SELECTION, subset, "human"))
         )
+    training_subset = training_subset_for(species, subset, training_subset)
+    if species == DEFAULT_SPECIES:
+        retrain = cutting
+    else:
+        selection = (TRAINING_GAFS[species],)
+        retrain = not subset_is_current(training_subset, source, selection)
+        if retrain:
+            steps.append(
+                (
+                    "extract_training",
+                    extract_command(source, selection, training_subset, species),
+                )
+            )
     for rung in RUNGS:
         command = rung_command(
-            manifests / f"{rung}.json", run_dir / rung, subset, fdr_threshold
+            manifests / f"{rung}.json",
+            run_dir / rung,
+            training_subset,
+            fdr_threshold,
+            species,
+            evidence_filter,
         )
-        # A new subset makes every finished rung stale; so does a finished rung
-        # whose recorded command or supra-domain settings are not this one's.
-        if extracting or not completed(run_dir / rung, command):
+        # A new training subset makes every finished rung stale; so does a
+        # finished rung whose recorded command or supra-domain settings are
+        # not this one's.
+        if retrain or not completed(run_dir / rung, command):
             steps.append((rung, command))
+    training_args = []
+    if training_subset != subset:
+        training_args += ["--training-interpro", str(training_subset)]
+    if TRAINING_GAFS[species] != T0_GAF:
+        training_args += ["--training-gaf", str(TRAINING_GAFS[species])]
+    evidence_args = (
+        [] if evidence_filter is None else ["--evidence-filter", evidence_filter]
+    )
     steps.append(
         (
             "eval",
@@ -361,12 +545,14 @@ def build_steps(
                 str(run_dir),
                 "--interpro",
                 str(subset),
+                *training_args,
                 "--cohort-interpro",
                 str(COHORT),
                 "--output-dir",
                 str(eval_dir),
                 "--domain-key",
                 domain_key,
+                *evidence_args,
                 *extra_eval_args,
             ],
         )
@@ -383,19 +569,45 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--subset",
         type=Path,
-        default=Path("data/interim/protein2ipr_human_t0_ipr85.dat.gz"),
+        default=SUBSET,
+        help="human t0 architectures, selected by the t0 and t1 GAFs: what "
+        "the evaluator transfers predictions through, and what human rungs "
+        f"are trained on (default: {SUBSET})",
+    )
+    parser.add_argument(
+        "--species",
+        choices=sorted(TRAINING_GAFS),
+        default=DEFAULT_SPECIES,
+        help="training universe (default: human). 'allspecies' trains every "
+        f"rung on {ALLSPECIES_GAF} and --training-subset; the evaluation is "
+        "the human cells' own",
+    )
+    parser.add_argument(
+        "--training-subset",
+        type=Path,
+        help="with --species allspecies: InterPro 85.0 architectures of the "
+        "proteins the all-species GAF annotates, cut from --source if not "
+        f"current (default: {ALLSPECIES_SUBSET})",
+    )
+    parser.add_argument(
+        "--evidence-filter",
+        choices=EVIDENCE_FILTERS,
+        help="train every rung, and evaluate, under this evidence filter "
+        "instead of the one the manifests record (manual), e.g. manual_htp "
+        "(manual plus the high-throughput codes HTP, HDA, HMP, HGI, HEP)",
     )
     parser.add_argument(
         "--run-dir",
         type=Path,
-        help=f"where the rungs are trained (default: {RUN_DIR}, or with "
-        f"--fdr-threshold X {RUN_DIR}_fdr<X>)",
+        help=f"where the rungs are trained (default: {RUN_DIR}, with "
+        "_<species>, _<evidence filter> and _fdr<X> appended for each setting "
+        "given that is not the committed cell's)",
     )
     parser.add_argument(
         "--eval-dir",
         type=Path,
-        help=f"where the evaluation is written (default: {EVAL_DIR}, or with "
-        f"--fdr-threshold X {EVAL_DIR}_fdr<X>)",
+        help=f"where the evaluation is written (default: {EVAL_DIR}, named "
+        "like --run-dir)",
     )
     parser.add_argument(
         "--fdr-threshold",
@@ -432,8 +644,35 @@ def main(argv: list[str] | None = None) -> int:
                 "and --eval-dir"
             )
 
-    run_dir = args.run_dir or threshold_dir(RUN_DIR, args.fdr_threshold)
-    eval_dir = args.eval_dir or threshold_dir(EVAL_DIR, args.fdr_threshold)
+    if args.training_subset is not None and args.species == DEFAULT_SPECIES:
+        parser.error(
+            "--training-subset applies to --species allspecies only: human "
+            "rungs are trained on --subset"
+        )
+    # The filter the manifests record is no change: no flag, no new directory.
+    recorded = {
+        recorded_parameter(args.manifests / f"{rung}.json", "evidence_filter")
+        for rung in RUNGS
+    }
+    evidence_filter = (
+        None if recorded == {args.evidence_filter} else args.evidence_filter
+    )
+
+    settings = (args.species, evidence_filter, args.fdr_threshold)
+    run_dir = args.run_dir or cell_dir(RUN_DIR, *settings)
+    eval_dir = args.eval_dir or cell_dir(EVAL_DIR, *settings)
+    conflicts = universe_conflicts(
+        run_dir, eval_dir, args.manifests, args.species, evidence_filter
+    )
+    if conflicts:
+        for problem in conflicts:
+            print(problem, file=sys.stderr)
+        print(
+            "Refusing to replace a cell trained on another species or under "
+            "another evidence filter: choose another --run-dir/--eval-dir.",
+            file=sys.stderr,
+        )
+        return 2
     conflicts = threshold_conflicts(
         run_dir, eval_dir, args.manifests, args.fdr_threshold
     )
@@ -468,6 +707,9 @@ def main(argv: list[str] | None = None) -> int:
         args.domain_key,
         tuple(args.eval_arg),
         args.fdr_threshold,
+        args.species,
+        evidence_filter,
+        args.training_subset,
     )
     # A rung that has a finished run in --run-dir and is trained again anyway:
     # said with the reason, so an old run is seen to be replaced, not reused.
@@ -498,8 +740,16 @@ def main(argv: list[str] | None = None) -> int:
     manifests.mkdir(parents=True, exist_ok=True)
     for rung in RUNGS:
         shutil.copy(run_dir / rung / "run_manifest_go.json", manifests / f"{rung}.json")
-    sidecar = marker_path(args.subset)
-    shutil.copy(sidecar, manifests / sidecar.name)
+    # The subsets sit in gitignored data/interim; their sidecars (archive,
+    # selecting GAFs, evidence filter) travel with the evaluation. A cell
+    # trained on another universe keeps the training subset's beside the
+    # transfer subset's.
+    training_subset = training_subset_for(
+        args.species, args.subset, args.training_subset
+    )
+    for subset in dict.fromkeys((args.subset, training_subset)):
+        sidecar = marker_path(subset)
+        shutil.copy(sidecar, manifests / sidecar.name)
     print(f"Done. Evaluation tables and rung manifests in {eval_dir}")
     return 0
 
