@@ -58,18 +58,31 @@ rungs are scored from is not. Its rows and q-values survive the same cut, while
 merged over the whole significant set and so depend on where it was cut.
 
 ``--species allspecies`` (decision D6 of 2026-12-21) widens the *training*
-universe to every species and changes nothing else. Every rung is trained on
-the all-species GAF of 2021-04-08 (GOA UniProt release 203, IEA and ND
-already removed; the rung's own ``--evidence-filter`` is applied on top) and
-the InterPro 85.0 architectures of the proteins it annotates
-(``--training-subset``, cut from the same archive). The evaluation is the
-human cells' own: the same t0 and t1 GAFs, cohort, transfer subset
-(``--subset``: human t0 architectures of every cohort protein), InterPro2GO
-endpoint, budget rule and resampling. The evaluator is told the training
-files apart (``--training-interpro``, ``--training-gaf``) and checks the run
-manifests against them, so the refusal of a rung trained on other inputs
-still holds. Both subsets' provenance sidecars are copied beside the rung
-manifests, and every rung manifest records ``species``.
+universe to every species and changes nothing else. The training GAF is GOA
+UniProt release 203 (2021-04-08; IEA and ND already removed, the rung's own
+``--evidence-filter`` is applied on top) with its human rows replaced by the
+human t0 GAF's (``scripts/splice_gaf.py``, step ``splice``): release 203's
+own human rows are a different set (26,455 proteins against 18,629, IntAct
+IPI rows besides) and annotated 76 held-out proteins in their held-out
+aspect. Every rung is trained on that GAF and on the InterPro 85.0
+architectures of the proteins it annotates (``--training-subset``, cut from
+the same archive). The evaluation is the human cells' own: the same t0 and t1
+GAFs, cohort, transfer subset (``--subset``: human t0 architectures of every
+cohort protein), InterPro2GO endpoint and resampling. The evaluator is told
+the training files apart (``--training-interpro``, ``--training-gaf``) and
+checks the run manifests against them, the training GAF's date against the
+t0 GAF's, the two subsets' archive against each other, and the training GAF
+for labels on held-out proteins in their held-out aspect; it refuses on any.
+The splice record and both subsets' provenance sidecars are copied beside the
+rung manifests, and every rung manifest records ``species``.
+
+A cell that differs from the committed human cell in training only (another
+species or evidence filter) is evaluated with ``--match-cell`` set to the
+human cell at the same FDR threshold (``--match-cell`` here overrides it):
+the evaluator refuses unless every evaluation input that cell recorded (t0
+and t1 GAFs, transfer and cohort protein2ipr; GO and InterPro2GO where
+recorded) has the same SHA-256, and takes that cell's fixed budget for
+``precision_at_budget`` (3937 for v3) instead of its own smallest rung's.
 
 ``--evidence-filter NAME`` trains every rung under that preset instead of the
 one its manifest records (``manual``), e.g. ``manual_htp`` (decision D7:
@@ -116,6 +129,10 @@ from src.goa_parser import EVIDENCE_FILTERS  # noqa: E402
 from src.runner import parse_run_request, reuse_problems  # noqa: E402
 from src.universe_provenance import marker_path, read_marker  # noqa: E402
 
+sys.path.insert(0, str(REPO / "scripts"))
+from splice_gaf import read_sidecar as read_splice_record  # noqa: E402
+from splice_gaf import sidecar_path as splice_sidecar  # noqa: E402
+
 MANIFESTS = REPO / "validation" / "ablation_manifests"
 ARCHIVE = Path("data/raw/interpro_archive/85.0/protein2ipr.dat.gz")
 T0_GAF = Path("data/raw/goa_archive/goa_human.gaf.205.gz")
@@ -126,13 +143,20 @@ EVIDENCE_FILTER = "all"
 #: training subset of the human cells and the transfer subset of every cell.
 SUBSET = Path("data/interim/protein2ipr_human_t0_ipr85.dat.gz")
 HUMAN_SELECTION = (T0_GAF, T1_GAF)
-#: ``--species allspecies``: GOA UniProt release 203 (date-generated
-#: 2021-04-08, before the human t0 GAF of 2021-04-21), UniProtKB rows with IEA
-#: and ND removed; the high-throughput codes are still in it, so
-#: ``--evidence-filter`` decides them as for human.
-ALLSPECIES_GAF = Path("data/raw/goa_annotations/goa_allspecies_manual_2021.gaf.gz")
+#: GOA UniProt release 203 (date-generated 2021-04-08, before the human t0
+#: GAF of 2021-04-21), UniProtKB rows with IEA and ND removed; the
+#: high-throughput codes are still in it, so ``--evidence-filter`` decides
+#: them as for human. Its own human rows are not the t0 GAF's (more proteins,
+#: IntAct IPI rows), and some annotate proteins the benchmark holds out.
+ALLSPECIES_BASE_GAF = Path("data/raw/goa_annotations/goa_allspecies_manual_2021.gaf.gz")
+#: ``--species allspecies`` trains on ALLSPECIES_BASE_GAF with its human rows
+#: replaced by the t0 GAF's (``scripts/splice_gaf.py``): the human part of
+#: the training set is the human cell's, and the cell adds other species only.
+ALLSPECIES_GAF = Path("data/interim/goa_allspecies_203_human205.gaf.gz")
 #: InterPro 85.0 architectures of every protein ALLSPECIES_GAF annotates.
-ALLSPECIES_SUBSET = Path("data/interim/protein2ipr_allspecies_t0_2021_ipr85.dat.gz")
+ALLSPECIES_SUBSET = Path(
+    "data/interim/protein2ipr_allspecies_203_human205_ipr85.dat.gz"
+)
 #: ``--species`` -> the GAF every rung is trained on. Only the training side
 #: changes with it; the evaluation is the human one throughout.
 TRAINING_GAFS = {"human": T0_GAF, "allspecies": ALLSPECIES_GAF}
@@ -373,6 +397,37 @@ def selection_hashes(
     return tuple(sha256_file(gaf) for gaf in gafs)
 
 
+def splice_command(base: Path, replacement: Path, output: Path) -> list[str]:
+    """Write ``output``: ``base`` with its human rows replaced by ``replacement``'s."""
+    return [
+        sys.executable,
+        "scripts/splice_gaf.py",
+        "--base",
+        str(base),
+        "--replacement",
+        str(replacement),
+        "--output",
+        str(output),
+    ]
+
+
+def splice_is_current(output: Path, base: Path, replacement: Path) -> bool:
+    """Whether ``output`` is the splice of these two GAFs' current bytes.
+
+    Read off its sidecar: the same paths and SHA-256s. Otherwise it is
+    spliced again, and the training subset it selects is cut again with it.
+    """
+    record = read_splice_record(output)
+    return (
+        output.exists()
+        and record is not None
+        and (record.get("base"), record.get("replacement"))
+        == (str(base), str(replacement))
+        and (record.get("base_sha256"), record.get("replacement_sha256"))
+        == selection_hashes((base, replacement))
+    )
+
+
 def subset_is_current(subset: Path, source: Path, gafs: tuple[Path, ...]) -> bool:
     """Whether ``subset`` is the extraction of ``source`` selected by ``gafs``.
 
@@ -465,6 +520,7 @@ def build_steps(
     species: str = DEFAULT_SPECIES,
     evidence_filter: str | None = None,
     training_subset: Path | None = None,
+    match_cell: Path | None = None,
 ) -> list[tuple[str, list[str]]]:
     """(log name, command) for every step still to run, in order.
 
@@ -482,6 +538,10 @@ def build_steps(
     the same ``source`` and selected by that species' GAF; the evaluator then
     checks the rungs against the training files, and transfers and scores
     exactly as for a human cell.
+
+    ``match_cell``, if given, is passed to the evaluator as ``--match-cell``:
+    it refuses to score unless every evaluation input that cell recorded is
+    unchanged, and takes that cell's fixed budget for ``precision_at_budget``.
     """
     steps = []
     if source == ARCHIVE:
@@ -500,8 +560,14 @@ def build_steps(
     if species == DEFAULT_SPECIES:
         retrain = cutting
     else:
+        splicing = not splice_is_current(ALLSPECIES_GAF, ALLSPECIES_BASE_GAF, T0_GAF)
+        if splicing:
+            steps.append(
+                ("splice", splice_command(ALLSPECIES_BASE_GAF, T0_GAF, ALLSPECIES_GAF))
+            )
         selection = (TRAINING_GAFS[species],)
-        retrain = not subset_is_current(training_subset, source, selection)
+        # A new splice selects a new subset, whatever the old one's marker says.
+        retrain = splicing or not subset_is_current(training_subset, source, selection)
         if retrain:
             steps.append(
                 (
@@ -531,6 +597,7 @@ def build_steps(
     evidence_args = (
         [] if evidence_filter is None else ["--evidence-filter", evidence_filter]
     )
+    match_args = [] if match_cell is None else ["--match-cell", str(match_cell)]
     steps.append(
         (
             "eval",
@@ -553,11 +620,33 @@ def build_steps(
                 "--domain-key",
                 domain_key,
                 *evidence_args,
+                *match_args,
                 *extra_eval_args,
             ],
         )
     )
     return steps
+
+
+def default_match_cell(
+    species: str,
+    evidence_filter: str | None,
+    fdr_threshold: float | None,
+    manifests: Path = MANIFESTS,
+) -> Path | None:
+    """The cell a training-only variant is evaluated to match, or ``None``.
+
+    A cell that differs from the committed human cell in its training universe
+    alone (another species, another evidence filter) is scored exactly as the
+    human cell at the same FDR threshold: same evaluation inputs, same fixed
+    budget. Only for the committed ``ipr_manual`` manifests, whose human cell
+    that is.
+    """
+    if manifests != MANIFESTS or (
+        species == DEFAULT_SPECIES and evidence_filter is None
+    ):
+        return None
+    return cell_dir(EVAL_DIR, fdr_threshold=fdr_threshold)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -631,6 +720,15 @@ def main(argv: list[str] | None = None) -> int:
         "(repeatable; e.g. --eval-arg=--interpro2go-t0 --eval-arg=PATH)",
     )
     parser.add_argument(
+        "--match-cell",
+        type=Path,
+        help="scored cell the evaluation must match (validation/ablation.py "
+        "--match-cell: same evaluation inputs, same fixed budget). Default: "
+        "with another species or evidence filter and the committed manifests, "
+        f"the human cell at the same FDR threshold ({EVAL_DIR}[_fdr<X>]); "
+        "otherwise none",
+    )
+    parser.add_argument(
         "--dry-run", action="store_true", help="print the commands and exit"
     )
     args = parser.parse_args(argv)
@@ -698,6 +796,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
+    match_cell = args.match_cell
+    if match_cell is None:
+        match_cell = default_match_cell(
+            args.species, evidence_filter, args.fdr_threshold, args.manifests
+        )
     steps = build_steps(
         args.source,
         args.subset,
@@ -710,6 +813,7 @@ def main(argv: list[str] | None = None) -> int:
         args.species,
         evidence_filter,
         args.training_subset,
+        match_cell,
     )
     # A rung that has a finished run in --run-dir and is trained again anyway:
     # said with the reason, so an old run is seen to be replaced, not reused.
@@ -749,6 +853,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     for subset in dict.fromkeys((args.subset, training_subset)):
         sidecar = marker_path(subset)
+        shutil.copy(sidecar, manifests / sidecar.name)
+    if args.species != DEFAULT_SPECIES:
+        sidecar = splice_sidecar(TRAINING_GAFS[args.species])
         shutil.copy(sidecar, manifests / sidecar.name)
     print(f"Done. Evaluation tables and rung manifests in {eval_dir}")
     return 0

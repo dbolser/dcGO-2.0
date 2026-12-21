@@ -73,6 +73,14 @@ scored on human proteins) names its training files apart:
 manifests, while ``--interpro`` (the transfer step and the InterPro2GO domain
 universe) and ``--t0-gaf`` (cohort, IC, naive baseline) stay the human
 evaluation's, so only the training universe differs between the cells.
+Those two are then tied to t0 by checks of their own
+(:func:`training_input_problems`: the training GAF is not dated after the t0
+GAF, and both protein2ipr subsets come from one archive), and the training
+GAF may not label a benchmark protein in the aspect it is held out in
+(:func:`training_label_leaks`). ``--match-cell DIR`` refuses an evaluation
+whose inputs differ from another scored cell's (:func:`match_cell_problems`)
+and takes its fixed budget, so two cells that differ in training alone are
+scored alike.
 The rungs must also have been trained at one FDR threshold — a component
 contrast between rungs cut at different thresholds measures the cut — so
 rungs whose manifests record different thresholds are refused too, and
@@ -1013,7 +1021,8 @@ def build_parser():
         "another universe than it is scored on, e.g. all species scored on "
         "human proteins: the run manifests are checked against this file, "
         "while --interpro still drives the transfer step and the InterPro2GO "
-        "domain universe",
+        "domain universe. Both files' provenance records must name the same "
+        "interpro_source (one InterPro release)",
     )
     parser.add_argument(
         "--training-gaf",
@@ -1022,7 +1031,9 @@ def build_parser():
         help="GAF the runs under --run-dir were trained on, when it is not "
         "--t0-gaf (default: --t0-gaf). The run manifests are checked against "
         "this file; the cohort, IC and naive baseline still come from "
-        "--t0-gaf",
+        "--t0-gaf. Refused if its date-generated is later than --t0-gaf's, "
+        "or if under --evidence-filter it annotates a benchmark protein in "
+        "the aspect it is held out in",
     )
     parser.add_argument(
         "--cohort-interpro",
@@ -1127,6 +1138,17 @@ def build_parser():
         "precision_at_budget rows (default: the smallest rung's eligible count)",
     )
     parser.add_argument(
+        "--match-cell",
+        type=Path,
+        default=None,
+        help="A scored cell (its directory) this evaluation must match: every "
+        "evaluation-input SHA-256 both record in ablation_provenance.tsv "
+        "(transfer and cohort protein2ipr, t0/t1 GAFs, GO, InterPro2GO) must "
+        "be equal, or nothing is scored; and its precision_at_budget budget is "
+        "used unless --domain-centric-budget is given. For a cell that differs "
+        "from another in training only",
+    )
+    parser.add_argument(
         "--domain-centric-reference",
         default="supra_input_relative",
         help="Rung the domain-centric deltas are taken against "
@@ -1135,11 +1157,247 @@ def build_parser():
     return parser
 
 
-def training_inputs(args) -> tuple[Path, Path]:
-    """(protein2ipr, GAF) the rungs were trained on, as the run manifests
-    must record them: ``--training-interpro``/``--training-gaf``, else the
-    evaluation's own ``--interpro``/``--t0-gaf``."""
-    return (args.training_interpro or args.interpro, args.training_gaf or args.t0_gaf)
+#: ``ablation_provenance.tsv`` columns that identify the evaluation (not the
+#: training): what ``--match-cell`` compares with another cell's.
+EVALUATION_SHA256_COLUMNS = (
+    "interpro_sha256",
+    "cohort_interpro_sha256",
+    "t0_gaf_sha256",
+    "t1_gaf_sha256",
+    "go_ontology_sha256",
+    "interpro2go_t0_sha256",
+    "interpro2go_t1_sha256",
+)
+
+
+@dataclass(frozen=True)
+class EvaluationFiles:
+    """Every file one evaluation reads, resolved from the command line.
+
+    The evaluation side (``interpro`` for the transfer step and the
+    InterPro2GO domain universe, the cohort, the t0/t1 GAFs, GO, InterPro2GO)
+    and the training side (what the rung manifests must record) are named
+    apart: they differ for a cell trained on a wider universe than it is
+    scored on. ``cohort_interpro`` is ``None`` when not given (the cohort is
+    then ``interpro``'s proteins).
+    """
+
+    interpro: Path
+    cohort_interpro: Path | None
+    t0_gaf: Path
+    t1_gaf: Path
+    go_ontology: Path
+    training_interpro: Path
+    training_gaf: Path
+    interpro2go_t0: Path | None = None
+    interpro2go_t1: Path | None = None
+
+    @classmethod
+    def from_args(cls, args) -> "EvaluationFiles":
+        return cls(
+            interpro=args.interpro,
+            cohort_interpro=args.cohort_interpro,
+            t0_gaf=args.t0_gaf,
+            t1_gaf=args.t1_gaf,
+            go_ontology=args.go_ontology,
+            training_interpro=args.training_interpro or args.interpro,
+            training_gaf=args.training_gaf or args.t0_gaf,
+            interpro2go_t0=args.interpro2go_t0,
+            interpro2go_t1=args.interpro2go_t1,
+        )
+
+    @property
+    def cohort(self) -> Path:
+        return self.cohort_interpro or self.interpro
+
+    def paths(self) -> list[Path]:
+        """Every input, once each, for the existence check."""
+        return list(
+            dict.fromkeys(
+                p
+                for p in (
+                    self.t0_gaf,
+                    self.t1_gaf,
+                    self.interpro,
+                    self.cohort,
+                    self.training_interpro,
+                    self.training_gaf,
+                    self.go_ontology,
+                    self.interpro2go_t0,
+                    self.interpro2go_t1,
+                )
+                if p is not None
+            )
+        )
+
+    def inputs_used(self, sha256: Callable[[Path], str]) -> dict[str, str]:
+        """File and SHA-256 of every input, as ``ablation_provenance.tsv``
+        records them (each file hashed once)."""
+        digests: dict[Path, str] = {}
+
+        def digest(path: Path) -> str:
+            if path not in digests:
+                digests[path] = sha256(path)
+            return digests[path]
+
+        named = {
+            "interpro": self.interpro,
+            "cohort_interpro": self.cohort,
+            "t0_gaf": self.t0_gaf,
+            "t1_gaf": self.t1_gaf,
+            # What the rungs were trained on: the same files as above unless
+            # the cell was trained on a wider universe than it is scored on.
+            "training_interpro": self.training_interpro,
+            "training_gaf": self.training_gaf,
+            "go_ontology": self.go_ontology,
+            "interpro2go_t0": self.interpro2go_t0,
+            "interpro2go_t1": self.interpro2go_t1,
+        }
+        used: dict[str, str] = {}
+        for name, path in named.items():
+            if path is not None:
+                used[f"{name}_file"] = str(path)
+                used[f"{name}_sha256"] = digest(path)
+        return used
+
+    @staticmethod
+    def manifest_sha256(inputs_used: Mapping[str, str]) -> dict[str, str]:
+        """Manifest input role -> the digest every rung must record: the
+        training files', never the evaluation's."""
+        return {
+            "domain_annotations": inputs_used["training_interpro_sha256"],
+            "gaf": inputs_used["training_gaf_sha256"],
+        }
+
+
+def training_input_problems(
+    files: EvaluationFiles,
+    date_generated: Callable[[Path], str | None],
+    interpro_source: Callable[[Path], str | None],
+) -> list[str]:
+    """Why training files named apart cannot stand in for the evaluation's.
+
+    While training and evaluation read the same files, the run manifests' hash
+    check ties the transfer architectures and the t0 GAF to what the rungs
+    were trained on. Named apart, they need a check of their own: the training
+    GAF's ``date-generated`` may not be later than the t0 GAF's (nothing seen
+    in training may postdate the cut), and the two protein2ipr subsets must
+    record the same ``interpro_source`` (one InterPro release on both sides,
+    so the transfer does not read architectures from after t0). A date or a
+    source that cannot be read is a problem too.
+    """
+    problems = []
+    if files.training_gaf != files.t0_gaf:
+        trained, cut = date_generated(files.training_gaf), date_generated(files.t0_gaf)
+        if trained is None or cut is None:
+            problems.append(
+                f"no date-generated in {files.training_gaf if trained is None else files.t0_gaf}: "
+                "cannot check the training GAF is not later than the t0 GAF"
+            )
+        elif trained > cut:
+            problems.append(
+                f"training GAF {files.training_gaf} was generated {trained}, "
+                f"after the t0 GAF {files.t0_gaf} ({cut})"
+            )
+    if files.training_interpro != files.interpro:
+        sources = {
+            path: interpro_source(path)
+            for path in (files.training_interpro, files.interpro)
+        }
+        missing = [str(path) for path, source in sources.items() if source is None]
+        if missing:
+            problems.append(
+                f"no provenance record (interpro_source) for {', '.join(missing)}: "
+                "cannot check training and transfer architectures are one release"
+            )
+        elif len(set(sources.values())) > 1:
+            problems.append(
+                "training and transfer architectures come from different "
+                "protein2ipr files: "
+                + "; ".join(f"{path} from {source}" for path, source in sources.items())
+            )
+    return problems
+
+
+def training_label_leaks(
+    training_map: Mapping[str, set[str]],
+    benchmark: Mapping[str, Mapping[str, set[str]]],
+    term_aspect: Mapping[str, str],
+    get_ancestors: Callable[[str], set[str]],
+) -> dict[str, list[str]]:
+    """Benchmark proteins the training GAF already annotates in their aspect.
+
+    ``benchmark[aspect]`` holds proteins with no t0 annotation in ``aspect``
+    (no-knowledge). If the training GAF, under the training evidence filter,
+    gives one of them a term in that aspect, the rungs saw a label the
+    benchmark holds out. Aspect -> sorted proteins, only aspects with any.
+    """
+    leaks: dict[str, list[str]] = {}
+    for aspect, proteins in benchmark.items():
+        found = sorted(
+            protein
+            for protein in proteins
+            if protein in training_map
+            and aspect
+            in {
+                term_aspect.get(t)
+                for t in tb.propagate_terms(training_map[protein], get_ancestors)
+            }
+        )
+        if found:
+            leaks[aspect] = found
+    return leaks
+
+
+def _read_tsv(path: Path) -> list[dict[str, str]]:
+    import csv
+
+    with path.open(newline="") as handle:
+        return list(csv.DictReader(handle, delimiter="\t"))
+
+
+def match_cell_problems(
+    cell: Path, inputs_used: Mapping[str, str]
+) -> tuple[list[str], list[str]]:
+    """(problems, unchecked columns) against another cell's evaluation inputs.
+
+    Every :data:`EVALUATION_SHA256_COLUMNS` value recorded in ``cell``'s
+    ``ablation_provenance.tsv`` must equal this evaluation's: the two cells
+    then score on the same truth, cohort, transfer architectures and
+    ontology. A column one of them does not record is returned as unchecked
+    (cells made before it was recorded).
+    """
+    provenance = cell / "ablation_provenance.tsv"
+    if not provenance.exists():
+        return [f"{provenance} does not exist"], []
+    rows = _read_tsv(provenance)
+    if not rows:
+        return [f"{provenance} has no rows"], []
+    problems, unchecked = [], []
+    for column in EVALUATION_SHA256_COLUMNS:
+        recorded = {row.get(column) or None for row in rows}
+        ours = inputs_used.get(column)
+        if recorded == {None} or ours is None:
+            unchecked.append(column)
+            continue
+        if recorded != {ours}:
+            problems.append(
+                f"{column}: {cell} recorded {', '.join(sorted(map(str, recorded)))}; "
+                f"this evaluation reads {ours}"
+            )
+    return problems, unchecked
+
+
+def match_cell_budget(cell: Path) -> int | None:
+    """The fixed budget of ``cell``'s ``precision_at_budget`` rows (``None``:
+    the cell has no domain-centric table). One value or a ``ValueError``."""
+    table = cell / "ablation_domain_centric.tsv"
+    if not table.exists():
+        return None
+    budgets = {row["budget"] for row in _read_tsv(table) if row.get("budget")}
+    if len(budgets) != 1:
+        raise ValueError(f"{table} records budgets {sorted(budgets)}, not one")
+    return int(float(budgets.pop()))
 
 
 def main() -> int:  # pragma: no cover - I/O wiring
@@ -1151,7 +1409,9 @@ def main() -> int:  # pragma: no cover - I/O wiring
 
     if str(_ROOT) not in sys.path:
         sys.path.insert(0, str(_ROOT))
+    from src.goa_parser import gaf_date_generated, parse_goa
     from src.run_manifest import sha256_file
+    from src.universe_provenance import read_marker
 
     parser = build_parser()
     args = parser.parse_args()
@@ -1160,38 +1420,44 @@ def main() -> int:  # pragma: no cover - I/O wiring
         parser.error("--interpro2go-t0 and --interpro2go-t1 go together")
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
-    cohort_interpro = args.cohort_interpro or args.interpro
-    training_interpro, training_gaf = training_inputs(args)
-    for path in (
-        args.t0_gaf,
-        args.t1_gaf,
-        args.interpro,
-        cohort_interpro,
-        training_interpro,
-        training_gaf,
-        args.go_ontology,
-        *filter(None, (args.interpro2go_t0, args.interpro2go_t1)),
-    ):
+    files = EvaluationFiles.from_args(args)
+    for path in files.paths():
         if not path.exists():
             logger.error(f"Missing required input: {path}")
             return 1
     # Every method is scored with these inputs; recorded per provenance row.
-    inputs_used = {
-        "interpro_file": str(args.interpro),
-        "interpro_sha256": sha256_file(args.interpro),
-        "cohort_interpro_file": str(cohort_interpro),
-        "cohort_interpro_sha256": sha256_file(cohort_interpro),
-        "t0_gaf_file": str(args.t0_gaf),
-        "t0_gaf_sha256": sha256_file(args.t0_gaf),
-        "t1_gaf_file": str(args.t1_gaf),
-        "t1_gaf_sha256": sha256_file(args.t1_gaf),
-        # What the rungs were trained on: the same files as above unless the
-        # cell was trained on a wider universe than it is scored on.
-        "training_interpro_file": str(training_interpro),
-        "training_interpro_sha256": sha256_file(training_interpro),
-        "training_gaf_file": str(training_gaf),
-        "training_gaf_sha256": sha256_file(training_gaf),
-    }
+    inputs_used = files.inputs_used(sha256_file)
+
+    def interpro_source(path: Path) -> str | None:
+        marker = read_marker(path)
+        return None if marker is None else marker.interpro_source
+
+    problems = training_input_problems(files, gaf_date_generated, interpro_source)
+    budget = args.domain_centric_budget
+    if args.match_cell is not None:
+        mismatched, unchecked = match_cell_problems(args.match_cell, inputs_used)
+        problems += [f"--match-cell {problem}" for problem in mismatched]
+        if unchecked:
+            logger.warning(
+                f"--match-cell {args.match_cell}: not checked (recorded by one "
+                f"side only): {', '.join(unchecked)}"
+            )
+        try:
+            cell_budget = match_cell_budget(args.match_cell)
+        except ValueError as problem:
+            problems.append(f"--match-cell {problem}")
+            cell_budget = None
+        if budget is None:
+            budget = cell_budget
+        elif cell_budget is not None and budget != cell_budget:
+            logger.warning(
+                f"--domain-centric-budget {budget} overrides {args.match_cell}'s "
+                f"{cell_budget}"
+            )
+    if problems:
+        for problem in problems:
+            logger.error(f"Input mismatch — {problem}")
+        return 1
     mismatches = run_setting_mismatches(
         args.run_dir,
         LADDER,
@@ -1200,10 +1466,7 @@ def main() -> int:  # pragma: no cover - I/O wiring
             "evidence_filter": args.evidence_filter,
             "supra_source": args.supra_source,
         },
-        input_sha256={
-            "domain_annotations": inputs_used["training_interpro_sha256"],
-            "gaf": inputs_used["training_gaf_sha256"],
-        },
+        input_sha256=EvaluationFiles.manifest_sha256(inputs_used),
     )
     if mismatches:
         for problem in mismatches:
@@ -1224,19 +1487,43 @@ def main() -> int:  # pragma: no cover - I/O wiring
 
     # ---------------------------------------------------------------- inputs --
     inputs = load_benchmark_inputs(
-        args.t0_gaf,
-        args.t1_gaf,
-        args.interpro,
-        args.go_ontology,
+        files.t0_gaf,
+        files.t1_gaf,
+        files.interpro,
+        files.go_ontology,
         args.domain_key,
         args.evidence_filter,
-        cohort_interpro=args.cohort_interpro,
+        cohort_interpro=files.cohort_interpro,
         supra_source=args.supra_source,
     )
     benchmark, ic, term_aspect = inputs.benchmark, inputs.ic, inputs.term_aspect
     if not inputs.eval_proteins:
         logger.error("Empty benchmark.")
         return 1
+    if files.training_gaf != files.t0_gaf:
+        # The benchmark is no-knowledge under the t0 GAF; the rungs saw the
+        # training GAF. A held-out protein it annotates in its aspect leaks.
+        logger.info(
+            f"Checking {files.training_gaf} for labels on held-out proteins "
+            f"({args.evidence_filter} evidence)..."
+        )
+        training_map = tb.remap_retired_ids(
+            parse_goa(files.training_gaf, evidence_filter=args.evidence_filter),
+            inputs.alt_id_map,
+            inputs.replaced_by_map,
+        )
+        leaks = training_label_leaks(
+            training_map, benchmark, term_aspect, inputs.get_ancestors
+        )
+        del training_map
+        if leaks:
+            for aspect, proteins in leaks.items():
+                logger.error(
+                    f"Training GAF annotates {len(proteins)} {aspect} benchmark "
+                    f"protein(s) in {aspect}: {', '.join(proteins[:10])}"
+                    + (" ..." if len(proteins) > 10 else "")
+                )
+            return 1
 
     counts = selection_stage_counts(
         inputs.t0_map,
@@ -1246,7 +1533,9 @@ def main() -> int:  # pragma: no cover - I/O wiring
         benchmark,
         ic,
         ic_floors,
-        transfer_proteins=set(inputs.protein_domains) if args.cohort_interpro else None,
+        transfer_proteins=set(inputs.protein_domains)
+        if files.cohort_interpro
+        else None,
     )
 
     # ----------------------------------------------------- transfer per rung --
@@ -1378,9 +1667,9 @@ def main() -> int:  # pragma: no cover - I/O wiring
             inputs,
             args.interpro2go_t0,
             args.interpro2go_t1,
-            args.interpro,
+            files.interpro,
             domain_key=args.domain_key,
-            budget=args.domain_centric_budget,
+            budget=budget,
             reference=args.domain_centric_reference,
             n_bootstrap=args.n_bootstrap,
             seed=args.seed,

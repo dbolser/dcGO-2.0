@@ -84,6 +84,24 @@ EVIDENCE_PRESETS: Dict[str, Optional[frozenset]] = {
 EVIDENCE_FILTERS = tuple(EVIDENCE_PRESETS)
 
 
+def gaf_date_generated(gaf_path: Path) -> Optional[str]:
+    """The ``!date-generated:`` header value of a GAF (``None``: no such line).
+
+    Only the leading ``!`` header block is read. GOA writes the value as
+    ``YYYY-MM-DD HH:MM``, so two of them compare as strings in date order.
+    """
+    gaf_path = Path(gaf_path)
+    open_func = gzip.open if gaf_path.suffix == ".gz" else open
+    with open_func(gaf_path, "rt", encoding="utf-8") as handle:
+        for line in handle:
+            if not line.startswith("!"):
+                break
+            key, _, value = line[1:].partition(":")
+            if key.strip() == "date-generated":
+                return value.strip()
+    return None
+
+
 def has_not_qualifier(qualifier: str) -> bool:
     """True when a GAF qualifier field negates the annotation.
 

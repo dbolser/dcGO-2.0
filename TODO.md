@@ -320,7 +320,8 @@ Still open for Phase A:
   (`scripts/run_t0_interpro_ablation.py --evidence-filter manual_htp`,
   output `…_v3_manual_htp`), and compare. The evaluator takes the same
   filter, so the no-knowledge cohort is gated on it and is slightly smaller
-  than the `manual` cell's. Decided after the cells trained with `manual` had been
+  than the `manual` cell's (every protein in it is in the `manual` cohort):
+  a like-for-like comparison scores both cells on the common proteins. Decided after the cells trained with `manual` had been
   read, so the comparison is post hoc with respect to them.
 - [ ] **The primary-endpoint tables of the two committed t0 cells predate the
   2026-11-13 retired-id fix, and the result they showed does not survive it.**
@@ -392,14 +393,21 @@ implementation.
 - [ ] **Run the t0 ablation cell trained on all species, and choose the
   default configuration from it (D6, 2026-12-21).** On the human-only t0
   cells the pre-registered rule picks no configuration ("Phase A status",
-  item 4). The inputs exist:
-  `data/raw/goa_annotations/goa_allspecies_manual_2021.gaf.gz` and
-  `data/interim/protein2ipr_allspecies_t0_2021_ipr85.dat.gz`. Implemented,
-  not yet run: `scripts/run_t0_interpro_ablation.py --species allspecies`
-  trains the nine rungs on those files and evaluates exactly as the human
-  cell (`validation/ablation.py --training-interpro/--training-gaf` check
-  the rungs against the training files; transfer, cohort, t0/t1 GAFs and
-  InterPro2GO domain universe stay human). Output
+  item 4). Implemented, not yet run:
+  `scripts/run_t0_interpro_ablation.py --species allspecies` trains the
+  nine rungs on GOA UniProt release 203 (2021-04-08,
+  `data/raw/goa_annotations/goa_allspecies_manual_2021.gaf.gz`) with its
+  human rows replaced by the human t0 GAF's (`scripts/splice_gaf.py`, output
+  `data/interim/goa_allspecies_203_human205.gaf.gz`), and on InterPro 85.0
+  architectures of those proteins. Release 203's own human rows differ from
+  the t0 GAF (26,455 proteins against 18,629, IntAct IPI rows) and labelled
+  4 BP, 61 MF and 11 CC held-out proteins in their held-out aspect; the
+  splice makes that 0, and the evaluator now refuses any such label. It
+  evaluates exactly as the human cell (`validation/ablation.py
+  --training-interpro/--training-gaf` check the rungs against the training
+  files; transfer, cohort, t0/t1 GAFs and InterPro2GO domain universe stay
+  human; `--match-cell` the v3 cell refuses changed evaluation inputs and
+  uses its budget of 3937). Output
   `validation/ablation_cells/ipr_manual_t0interpro_v3_allspecies`. Post
   hoc: the decision to look at all species was made after the human result
   had been read. Until then `overall-test` stays the default.
