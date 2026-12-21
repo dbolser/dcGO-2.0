@@ -139,6 +139,8 @@ T0_GAF = Path("data/raw/goa_archive/goa_human.gaf.205.gz")
 T1_GAF = Path("data/raw/goa_annotations/goa_human.gaf.gz")
 #: Selects a subset: any protein a selecting GAF annotates, under any evidence.
 EVIDENCE_FILTER = "all"
+#: validation/ablation.py's --evidence-filter default.
+EVAL_DEFAULT_EVIDENCE_FILTER = "manual"
 #: The human subset: every protein the t0 or t1 GAF annotates. It is the
 #: training subset of the human cells and the transfer subset of every cell.
 SUBSET = Path("data/interim/protein2ipr_human_t0_ipr85.dat.gz")
@@ -521,6 +523,7 @@ def build_steps(
     evidence_filter: str | None = None,
     training_subset: Path | None = None,
     match_cell: Path | None = None,
+    eval_evidence_filter: str | None = None,
 ) -> list[tuple[str, list[str]]]:
     """(log name, command) for every step still to run, in order.
 
@@ -531,6 +534,9 @@ def build_steps(
     ``fdr_threshold`` sets every rung's FDR threshold; the evaluator takes no
     threshold (it scores whatever rows the rungs wrote). ``evidence_filter``
     sets every rung's evidence filter and the evaluator's.
+    ``eval_evidence_filter`` is the filter the rungs are actually trained
+    under when ``evidence_filter`` is ``None`` (the one their manifests
+    record); the evaluator must use it too, or it refuses the rungs.
 
     ``subset`` holds the human t0 architectures the evaluator transfers
     through. With ``species`` other than human the rungs are trained on
@@ -594,8 +600,13 @@ def build_steps(
         training_args += ["--training-interpro", str(training_subset)]
     if TRAINING_GAFS[species] != T0_GAF:
         training_args += ["--training-gaf", str(TRAINING_GAFS[species])]
+    # The evaluator's own default is manual; name the filter only otherwise,
+    # so a cell trained under manual keeps the committed cell's commands.
+    scored_under = evidence_filter or eval_evidence_filter
     evidence_args = (
-        [] if evidence_filter is None else ["--evidence-filter", evidence_filter]
+        []
+        if scored_under in (None, EVAL_DEFAULT_EVIDENCE_FILTER)
+        else ["--evidence-filter", scored_under]
     )
     match_args = [] if match_cell is None else ["--match-cell", str(match_cell)]
     steps.append(
@@ -755,6 +766,11 @@ def main(argv: list[str] | None = None) -> int:
     evidence_filter = (
         None if recorded == {args.evidence_filter} else args.evidence_filter
     )
+    # What the rungs are trained under, whether or not it names a directory:
+    # the evaluator has to score under the same filter.
+    effective_filter = args.evidence_filter or (
+        next(iter(recorded)) if len(recorded) == 1 else None
+    )
 
     settings = (args.species, evidence_filter, args.fdr_threshold)
     run_dir = args.run_dir or cell_dir(RUN_DIR, *settings)
@@ -814,6 +830,7 @@ def main(argv: list[str] | None = None) -> int:
         evidence_filter,
         args.training_subset,
         match_cell,
+        effective_filter,
     )
     # A rung that has a finished run in --run-dir and is trained again anyway:
     # said with the reason, so an old run is seen to be replaced, not reused.

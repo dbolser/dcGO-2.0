@@ -699,6 +699,20 @@ def test_the_recorded_evidence_filter_given_again_changes_nothing(
     assert steps == default
 
 
+def test_the_evaluator_scores_under_the_filter_the_manifests_record(
+    tmp_path, monkeypatch, capsys
+):
+    # ipr_all manifests record --evidence-filter all. Giving it again names no
+    # new directory, but the evaluator must still be told, or it refuses the
+    # rungs (its default is manual).
+    manifests = _ROOT / "validation/ablation_cells/ipr_all/manifests"
+    monkeypatch.chdir(tmp_path)
+    for extra in ([], ["--evidence-filter", "all"]):
+        steps, _ = _dry_run(["--manifests", str(manifests), *extra], capsys)
+        assert _flag(steps["eval"].split(), "--evidence-filter") == "all"
+        assert _flag(steps["single"].split(), "--evidence-filter") == "all"
+
+
 def test_an_allspecies_cell_trains_wide_and_evaluates_as_the_human_cell(
     tmp_path, monkeypatch, capsys
 ):
