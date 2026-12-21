@@ -364,8 +364,9 @@ unchanged and 333,478 are supra-domain (14,541,186 before)
 - **The `manual` evidence filter is an allow-list.** It excludes IEA and ND,
   and also the high-throughput codes (HTP, HDA, HMP, HGI, HEP). Decided
   2026-12-21: train with and without the high-throughput codes and compare;
-  the preset is `manual_htp` (`manual` plus those five codes), not yet run
-  (`TODO.md`).
+  the preset is `manual_htp` (`manual` plus those five codes). Run
+  2026-12-21 (`ipr_manual_t0interpro_v3_manual_htp`): no material difference
+  in BP or MF, so `manual` stays the default (`TODO.md`, D7).
 - **Relative inference (`--enable-relative-inference`, opt-in) needs the
   `--min-ic` floor to be usable.** The combination matches the paper — BH
   corrects `max(overall_p, relative_p)`, h-score is `min(overall, relative)`,

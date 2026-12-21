@@ -314,9 +314,21 @@ Still open for Phase A:
   revision. Done 2026-12-01: `ipr_manual_t0interpro_v3_fdr0.001` against
   `ipr_manual_t0interpro_v3`, both from commit `511e525`; results in the
   first item of this list.
-- [ ] **Train with and without the high-throughput evidence codes (D7,
-  2026-12-21).** The preset `manual_htp` is `manual` plus HTP, HDA, HMP,
-  HGI and HEP (implemented, not yet run): train the same cell with each
+- [x] **Train with and without the high-throughput evidence codes (D7,
+  2026-12-21).** Run 2026-12-21 (`validation/ablation_cells/
+  ipr_manual_t0interpro_v3_manual_htp`, commit `10f5593`): no material
+  difference. The training universe grows from 18,629 to 18,713 proteins;
+  the primary endpoint is unchanged to the third decimal in every rung shown
+  (e.g. `overall-test` precision at the 3,937 budget 0.084 in both; `paper-model`
+  0.024 in both) on the same 2,054 added pairs; F_max at IC ≥ 2 moves by at
+  most 0.005 in BP and MF (`overall-test` 0.159 → 0.161 BP, 0.301 → 0.300
+  MF). CC moves more (`overall-test` 0.142 → 0.155) but so does the naive
+  predictor (0.230 → 0.268): the CC no-knowledge cohort shrinks from 322 to
+  280 proteins because high-throughput localisation studies now count as
+  t0 knowledge, so that change is the cohort, not the method. The
+  common-protein comparison below was not run, since BP and MF differ by 1
+  and 7 cohort proteins. `manual` stays the default. The preset `manual_htp`
+  is `manual` plus HTP, HDA, HMP, HGI and HEP: train the same cell with each
   (`scripts/run_t0_interpro_ablation.py --evidence-filter manual_htp`,
   output `…_v3_manual_htp`), and compare. The evaluator takes the same
   filter, so the no-knowledge cohort is gated on it and is slightly smaller
