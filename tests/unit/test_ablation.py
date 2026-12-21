@@ -711,3 +711,54 @@ class TestRunSettingMismatches:
             )
             == []
         )
+
+
+class TestTrainingInputs:
+    """A cell trained on another universe than it is scored on (all species,
+    scored on human proteins) names its training files apart."""
+
+    BASE = ["--t0-gaf", "human_t0.gaf.gz", "--t1-gaf", "human_t1.gaf.gz"]
+    BASE += ["--interpro", "human_t0.dat.gz"]
+
+    def test_by_default_training_read_the_evaluation_files(self):
+        args = ab.build_parser().parse_args(self.BASE)
+        assert ab.training_inputs(args) == (
+            Path("human_t0.dat.gz"),
+            Path("human_t0.gaf.gz"),
+        )
+
+    def test_training_files_are_checked_apart_from_the_evaluation(self):
+        argv = [*self.BASE, "--training-interpro", "wide.dat.gz"]
+        argv += ["--training-gaf", "wide.gaf.gz", "--evidence-filter", "manual_htp"]
+        args = ab.build_parser().parse_args(argv)
+        assert ab.training_inputs(args) == (Path("wide.dat.gz"), Path("wide.gaf.gz"))
+        # The evaluation keeps its own files and the requested filter.
+        assert args.interpro == Path("human_t0.dat.gz")
+        assert args.t0_gaf == Path("human_t0.gaf.gz")
+        assert args.evidence_filter == "manual_htp"
+
+    def test_a_rung_trained_on_the_training_files_passes(self, tmp_path):
+        rung = ab.LADDER[0]
+        manifest = tmp_path / rung.run_dir / "run_manifest_go.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text(
+            json.dumps(
+                {
+                    "parameters": {"evidence_filter": "manual"},
+                    "inputs": [
+                        {"role": "domain_annotations", "sha256": "wide-ipr"},
+                        {"role": "gaf", "sha256": "wide-gaf"},
+                    ],
+                }
+            )
+        )
+        expected = {"evidence_filter": "manual", "supra_source": "all"}
+        trained = {"domain_annotations": "wide-ipr", "gaf": "wide-gaf"}
+        human = {"domain_annotations": "human-ipr", "gaf": "human-gaf"}
+        assert not [
+            p
+            for p in ab.run_setting_mismatches(tmp_path, [rung], expected, trained)
+            if "sha256" in p
+        ]
+        problems = ab.run_setting_mismatches(tmp_path, [rung], expected, human)
+        assert sum("sha256" in p for p in problems) == 2
