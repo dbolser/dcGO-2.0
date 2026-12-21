@@ -67,6 +67,12 @@ rungs and this evaluation — with ``--interpro`` set to t0 domain architectures
 ``--interpro`` here must be the protein2ipr file the rungs were trained on,
 ``--t0-gaf`` their GAF and ``--domain-key``/``--evidence-filter`` their
 settings: the driver refuses to score a run whose manifest says otherwise.
+A cell trained on a wider universe than the one it is scored on (all species,
+scored on human proteins) names its training files apart:
+``--training-interpro``/``--training-gaf`` are then checked against the run
+manifests, while ``--interpro`` (the transfer step and the InterPro2GO domain
+universe) and ``--t0-gaf`` (cohort, IC, naive baseline) stay the human
+evaluation's, so only the training universe differs between the cells.
 The rungs must also have been trained at one FDR threshold — a component
 contrast between rungs cut at different thresholds measures the cut — so
 rungs whose manifests record different thresholds are refused too, and
@@ -138,6 +144,7 @@ from src.domain_annotation_parser import (  # noqa: E402  (path set by tb)
     SUPRA_SOURCES,
     effective_supra_source,
 )
+from src.goa_parser import EVIDENCE_FILTERS  # noqa: E402
 from src.run_manifest import parameter_mismatches  # noqa: E402
 
 #: How this evaluator rebuilds supra-domains. The surprise and emergence code
@@ -972,18 +979,9 @@ def domain_centric_rows(
 # --------------------------------------------------------------------------- #
 # Driver                                                                       #
 # --------------------------------------------------------------------------- #
-def main() -> int:  # pragma: no cover - I/O wiring
+def build_parser():
+    """The command line of :func:`main`."""
     import argparse
-
-    import pandas as pd
-    from loguru import logger
-
-    logger.remove()
-    logger.add(sys.stderr, level="INFO")
-
-    if str(_ROOT) not in sys.path:
-        sys.path.insert(0, str(_ROOT))
-    from src.run_manifest import sha256_file
 
     parser = argparse.ArgumentParser(
         description="dcGO component ablation with bootstrap CIs and a permutation null "
@@ -1001,9 +999,30 @@ def main() -> int:  # pragma: no cover - I/O wiring
         "--interpro",
         type=Path,
         default=Path("data/interim/protein2ipr_human.dat.gz"),
-        help="protein2ipr file for the transfer step — must be the one the "
-        "runs under --run-dir were trained on "
+        help="protein2ipr file for the transfer step and the InterPro2GO "
+        "domain universe — must be the one the runs under --run-dir were "
+        "trained on, unless --training-interpro names that "
         "(default: data/interim/protein2ipr_human.dat.gz)",
+    )
+    parser.add_argument(
+        "--training-interpro",
+        type=Path,
+        default=None,
+        help="protein2ipr file the runs under --run-dir were trained on, when "
+        "it is not --interpro (default: --interpro). For a cell trained on "
+        "another universe than it is scored on, e.g. all species scored on "
+        "human proteins: the run manifests are checked against this file, "
+        "while --interpro still drives the transfer step and the InterPro2GO "
+        "domain universe",
+    )
+    parser.add_argument(
+        "--training-gaf",
+        type=Path,
+        default=None,
+        help="GAF the runs under --run-dir were trained on, when it is not "
+        "--t0-gaf (default: --t0-gaf). The run manifests are checked against "
+        "this file; the cohort, IC and naive baseline still come from "
+        "--t0-gaf",
     )
     parser.add_argument(
         "--cohort-interpro",
@@ -1034,7 +1053,7 @@ def main() -> int:  # pragma: no cover - I/O wiring
     )
     parser.add_argument(
         "--evidence-filter",
-        choices=["all", "manual", "experimental"],
+        choices=EVIDENCE_FILTERS,
         default="manual",
         help="t0 evidence filter — must match the --evidence-filter the pipeline "
         "runs were trained with, since the no-knowledge cohort and IC are built "
@@ -1113,6 +1132,28 @@ def main() -> int:  # pragma: no cover - I/O wiring
         help="Rung the domain-centric deltas are taken against "
         "(default: supra_input_relative)",
     )
+    return parser
+
+
+def training_inputs(args) -> tuple[Path, Path]:
+    """(protein2ipr, GAF) the rungs were trained on, as the run manifests
+    must record them: ``--training-interpro``/``--training-gaf``, else the
+    evaluation's own ``--interpro``/``--t0-gaf``."""
+    return (args.training_interpro or args.interpro, args.training_gaf or args.t0_gaf)
+
+
+def main() -> int:  # pragma: no cover - I/O wiring
+    import pandas as pd
+    from loguru import logger
+
+    logger.remove()
+    logger.add(sys.stderr, level="INFO")
+
+    if str(_ROOT) not in sys.path:
+        sys.path.insert(0, str(_ROOT))
+    from src.run_manifest import sha256_file
+
+    parser = build_parser()
     args = parser.parse_args()
     ic_floors = sorted(set(args.min_ic)) if args.min_ic else [0.0, 2.0, 4.0]
     if (args.interpro2go_t0 is None) != (args.interpro2go_t1 is None):
@@ -1120,11 +1161,14 @@ def main() -> int:  # pragma: no cover - I/O wiring
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
     cohort_interpro = args.cohort_interpro or args.interpro
+    training_interpro, training_gaf = training_inputs(args)
     for path in (
         args.t0_gaf,
         args.t1_gaf,
         args.interpro,
         cohort_interpro,
+        training_interpro,
+        training_gaf,
         args.go_ontology,
         *filter(None, (args.interpro2go_t0, args.interpro2go_t1)),
     ):
@@ -1141,6 +1185,12 @@ def main() -> int:  # pragma: no cover - I/O wiring
         "t0_gaf_sha256": sha256_file(args.t0_gaf),
         "t1_gaf_file": str(args.t1_gaf),
         "t1_gaf_sha256": sha256_file(args.t1_gaf),
+        # What the rungs were trained on: the same files as above unless the
+        # cell was trained on a wider universe than it is scored on.
+        "training_interpro_file": str(training_interpro),
+        "training_interpro_sha256": sha256_file(training_interpro),
+        "training_gaf_file": str(training_gaf),
+        "training_gaf_sha256": sha256_file(training_gaf),
     }
     mismatches = run_setting_mismatches(
         args.run_dir,
@@ -1151,8 +1201,8 @@ def main() -> int:  # pragma: no cover - I/O wiring
             "supra_source": args.supra_source,
         },
         input_sha256={
-            "domain_annotations": inputs_used["interpro_sha256"],
-            "gaf": inputs_used["t0_gaf_sha256"],
+            "domain_annotations": inputs_used["training_interpro_sha256"],
+            "gaf": inputs_used["training_gaf_sha256"],
         },
     )
     if mismatches:
