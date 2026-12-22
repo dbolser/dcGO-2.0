@@ -54,6 +54,7 @@ from __future__ import annotations
 
 import argparse
 import subprocess
+import json
 import sys
 import time
 from collections.abc import Sequence
@@ -274,7 +275,21 @@ def main(argv: list[str] | None = None) -> int:
             *args.extra_arg,
         ]
         manifest = out_dir / manifest_filename(ontology)
-        if manifest.exists():
+        status = (
+            json.loads(manifest.read_text(encoding="utf-8")).get("status")
+            if manifest.exists()
+            else None
+        )
+        if manifest.exists() and status != "completed":
+            # A run writes its manifest as "running" before the expensive
+            # stages and finalises it at the end: this one was interrupted, so
+            # its outputs are partial and nothing in it is worth keeping.
+            print(
+                f"[{i}/{len(cells)}] {name}: manifest says {status!r} "
+                "(interrupted), running again",
+                flush=True,
+            )
+        elif manifest.exists():
             problems = reuse_problems(manifest, cmd)
             if not problems:
                 print(f"[{i}/{len(cells)}] {name}: manifest exists, skipping")
