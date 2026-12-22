@@ -26,12 +26,17 @@ on, so a name cannot disagree with what the cell ran:
   ``<layer>_custom``, so nothing called ``paperparity`` is ever anything but
   the paper model.
 
-GO additionally runs with ``--species allspecies`` (the winning training
-universe, MULTISPECIES_BACKGROUND.md) and in ``--evidence-filter experimental``
-mode (GAF evidence codes; the direct-vs-IEA contrast from the mandate). Model
-organism layers run under their own ``--species`` — the dcGO trick: the
-association is learned on that organism's proteins, domains are
-species-agnostic.
+Training species. GO trains on every species GOA annotates
+(``--species allspecies``; owner's decision D9 of 2026-12-22, evidence in
+MULTISPECIES_BACKGROUND.md and VALIDATION_PLAN.md §5), so its cells are
+``go_allspecies_*``. GO additionally runs on human proteins only
+(``go_human_*``, the GO default before D9) and in ``--evidence-filter
+experimental`` mode on all species (GAF evidence codes; the direct-vs-IEA
+contrast from the mandate). Model organism layers run under their own
+``--species`` — the dcGO trick: the association is learned on that organism's
+proteins, domains are species-agnostic. Every other layer trains on human
+proteins (``run_dcgo_human.py``'s default ``--species``). A layer's species is
+in its cell name unless it is human.
 
 Restartable: a run whose output directory already contains its run manifest is
 skipped, so a crashed or interrupted matrix resumes where it stopped. Per-run
@@ -67,8 +72,10 @@ from src.runner import (  # noqa: E402
     reuse_problems,
 )
 
-#: Layers learned on a non-human organism's own proteins.
+#: Layers trained on proteins other than human ones: GO on every species GOA
+#: annotates (D9, 2026-12-22), the model-organism layers on their organism's.
 SPECIES_FOR_ONTOLOGY = {
+    "go": "allspecies",
     "mp": "mouse",
     "wbphenotype": "worm",
     "wbbt": "worm",
@@ -138,26 +145,38 @@ def build_matrix(
         if entry.supports_true_path:
             cells.append((f"{name}_{hierarchical}", base + hierarchical_flags))
 
-    # GO extras: the allspecies training universe, and the experimental-evidence
-    # (direct, non-IEA) contrast, in both configurations.
+    # GO extras, in both configurations: human proteins only (the GO default
+    # before D9), and the experimental-evidence (direct, non-IEA) contrast on
+    # GO's own training universe.
     go = ["--ontology", "go"]
-    cells.append(("go_allspecies_baseline", go + ["--species", "allspecies"]))
-    cells.append(
-        (
-            f"go_allspecies_{hierarchical}",
-            go + ["--species", "allspecies"] + hierarchical_flags,
-        )
-    )
-    cells.append(
-        ("go_experimental_baseline", go + ["--evidence-filter", "experimental"])
-    )
-    cells.append(
-        (
-            f"go_experimental_{hierarchical}",
-            go + ["--evidence-filter", "experimental"] + hierarchical_flags,
-        )
-    )
+    go_species = SPECIES_FOR_ONTOLOGY["go"]
+    extras = {
+        "go_human": go + ["--species", "human"],
+        f"go_{go_species}_experimental": go
+        + ["--species", go_species, "--evidence-filter", "experimental"],
+    }
+    for name, base in extras.items():
+        cells.append((f"{name}_baseline", base))
+        cells.append((f"{name}_{hierarchical}", base + hierarchical_flags))
     return cells
+
+
+def cell_names() -> set[str]:
+    """Every name a matrix cell can have, whatever ``--paperparity-flags``.
+
+    The default matrix's names, plus each hierarchical cell's ``custom``
+    variant. A directory under a production root with any other name is not
+    a cell of this matrix: left behind by an earlier matrix whose cells were
+    named otherwise (before D9 ``go_baseline`` was GO trained on human
+    proteins), it must not be released as one.
+    """
+    paper, custom = CELL_SUFFIX[PAPER_MODEL], CELL_SUFFIX[CUSTOM]
+    names = set()
+    for name, _ in build_matrix():
+        names.add(name)
+        if name.endswith(f"_{paper}"):
+            names.add(name.removesuffix(paper) + custom)
+    return names
 
 
 def main(argv: list[str] | None = None) -> int:
