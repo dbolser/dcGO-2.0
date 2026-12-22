@@ -478,7 +478,7 @@ implementation.
   `validation/ablation_cells/ipr_manual_t0interpro_v4` and
   `…_v4_allspecies` (the v3 rungs, not retrained; budget 3,937 taken from
   v4). Primary endpoint, precision at the budget (each rung's top 3,937
-  direct single-domain associations, extended to their GO ancestors and
+  direct single-domain associations on the 7,066 eligible domains (InterPro entries in both InterPro2GO releases and in the human t0 domain set the evaluation passes as `--interpro`), extended to their GO ancestors and
   deduplicated; of those pairs on domains that later gained an InterPro2GO
   pair, the share that are pairs curators added), all species:
   `overall-test` (rung `supra`; `single` and `supra_output` identical by
@@ -493,8 +493,9 @@ implementation.
   −0.005 [−0.021, 0.005], MF 0.004 [−0.008, 0.016]; `full` − `single` MF
   −0.068 [−0.105, −0.032] (BP −0.017 [−0.040, 0.007]). So the
   single-domain endpoint ties `single`, `supra` and `supra_output`, F_max
-  does not separate them (`supra_output` − `supra` is exactly 0), and the
-  rule alone would pick the simplest, `single`. The supra-domain part of
+  does not separate them (`supra_output` − `supra` is exactly 0), so the
+  rule does not resolve the tie: its only tie-break is the secondary
+  endpoint. The supra-domain part of
   the primary endpoint (temporal enrichment: how many times more often a
   rung's supra-domain associations were later curated, on carriers
   unannotated at t0, than the terms' base rate) favours `supra`: 18.5×
@@ -524,8 +525,9 @@ implementation.
   precision against the InterPro2GO pairs curators added later is 0.157
   [0.111, 0.211] against 0.084 [0.036, 0.143], recall at the budget 0.132
   against 0.045. Unbudgeted recall, 72.5% against 17.2%, comes from 970,929
-  predicted pairs against 123,526, with precision over all predictions
-  falling from 0.084 to 0.049. Protein-level F_max at IC ≥ 2, point
+  predicted pairs against 123,526 on the 7,066 eligible domains (InterPro entries in both InterPro2GO releases and in the human t0 domain set the evaluation passes as `--interpro`), with precision over the
+  predictions on domains that gained a pair falling from 0.084 (354 of
+  4,207) to 0.049 (1,490 of 30,118). Protein-level F_max at IC ≥ 2, point
   estimates: BP 0.159 → 0.202, MF 0.301 → 0.332, CC 0.142 → 0.206. Caveats kept with it: runtime in minutes (150.8 s
   `overall-test`, 813 s `paper-model`), support inflated ~2.44× by
   orthology, 75.8% projected annotation in the all-species `manual`

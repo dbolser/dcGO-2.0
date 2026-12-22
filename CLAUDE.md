@@ -444,8 +444,9 @@ unchanged and 333,478 are supra-domain (14,541,186 before)
   `overall-test` precision against the InterPro2GO pairs curators added
   later is 0.157 [0.111, 0.211] against 0.084 [0.036, 0.143], and recall
   0.132 against 0.045 (unbudgeted recall, 72.5% against 17.2%, comes from
-  970,929 predicted pairs against 123,526, at lower precision, 0.049
-  against 0.084). Protein-level F_max at IC ≥ 2, point estimates with no
+  970,929 predicted pairs against 123,526 on the 7,066 eligible domains,
+  at lower precision over the predictions on domains that gained a pair,
+  0.049 against 0.084). Protein-level F_max at IC ≥ 2, point estimates with no
   paired test across the cells: BP 0.159 → 0.202, MF 0.301 → 0.332, CC
   0.142 → 0.206; higher in 25 of 27 rung × aspect comparisons (the two
   exceptions are MF with input propagation plus the relative test). See
