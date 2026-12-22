@@ -1,0 +1,172 @@
+rung	metric	value	ci_lo	ci_hi	reference	delta	delta_ci_lo	delta_ci_hi	budget	n_replicates	ranking
+single	precision	0.049472076499103526	0.040122687602834974	0.06008299905342438	supra_input_relative	-0.01309017744957551	-0.01804805047271408	-0.008714936233617014	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+single	precision_novel	0.056330573513288726	0.04508410636505149	0.06953596135648792	supra_input_relative	-0.01802536537841881	-0.025239422789312623	-0.012046753148799902	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+single	recall	0.7254138266796495	0.6644046309653091	0.7833706054547046	supra_input_relative	0.08325219084712754	0.05284680259433278	0.11636827477706439	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+single	precision_at_budget	0.15737514518002324	0.11073310296002721	0.21075133659424408	supra_input_relative	0.0678554945250014	0.0070807546596508624	0.12430851547804816	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+single	recall_at_budget	0.13193768257059396	0.08647556342254428	0.18229232539164764	supra_input_relative	0.09201557935735151	0.046070813118497964	0.1387059888058277	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+single	n_eligible_domains	7066.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+single	n_gained_domains	232.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+single	n_added_pairs	2054.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+single	n_direct_eligible	182730.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+single	n_pred_pairs	970929.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+single	n_pred_on_gained	30118.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+single	n_hit	1490.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+single	n_hit_at_budget	271.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+single	n_unmapped_signatures	0.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra	precision	0.049472076499103526	0.040122687602834974	0.06008299905342438	supra_input_relative	-0.01309017744957551	-0.01804805047271408	-0.008714936233617014	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra	precision_novel	0.056330573513288726	0.04508410636505149	0.06953596135648792	supra_input_relative	-0.01802536537841881	-0.025239422789312623	-0.012046753148799902	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra	recall	0.7254138266796495	0.6644046309653091	0.7833706054547046	supra_input_relative	0.08325219084712754	0.05284680259433278	0.11636827477706439	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra	precision_at_budget	0.15737514518002324	0.11073310296002721	0.21075133659424408	supra_input_relative	0.0678554945250014	0.0070807546596508624	0.12430851547804816	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra	recall_at_budget	0.13193768257059396	0.08647556342254428	0.18229232539164764	supra_input_relative	0.09201557935735151	0.046070813118497964	0.1387059888058277	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra	n_eligible_domains	7066.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra	n_gained_domains	232.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra	n_added_pairs	2054.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra	n_direct_eligible	182730.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra	n_pred_pairs	970929.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra	n_pred_on_gained	30118.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra	n_hit	1490.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra	n_hit_at_budget	271.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra	n_unmapped_signatures	0.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	precision	0.0513494389972708	0.04128879493220764	0.06223665095907173	supra_input_relative	-0.011212814951408238	-0.01621797179295059	-0.006897610354801675	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	precision_novel	0.05850512495681216	0.04648394865057949	0.07220308448495688	supra_input_relative	-0.015850813934895375	-0.02296761443198922	-0.01005052805728566	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	recall	0.7419668938656281	0.6840543183381721	0.7972093139129327	supra_input_relative	0.09980525803310614	0.06374302384576358	0.13581417503985174	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	precision_at_budget	0.15254237288135594	0.09748360528539161	0.21521710585255227	supra_input_relative	0.06302272222633411	-0.0019569989156871664	0.12668940608087687	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	recall_at_budget	0.09201557935735151	0.052053513522988204	0.13524833596526473	supra_input_relative	0.05209347614410906	0.010992559413282617	0.09348943798396733	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	n_eligible_domains	7066.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	n_gained_domains	232.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	n_added_pairs	2054.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	n_direct_eligible	617685.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	n_pred_pairs	960668.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	n_pred_on_gained	29679.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	n_hit	1524.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	n_hit_at_budget	189.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	n_unmapped_signatures	0.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	precision	0.07011741359351745	0.055926736492779544	0.08540234644498351	supra_input_relative	0.007555159644838411	0.004580000794198913	0.010564554744699807	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	precision_novel	0.08439490445859872	0.06641689177682678	0.10552878286233401	supra_input_relative	0.010038965566891184	0.006281139443879448	0.014202527209815883	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	recall	0.6192794547224927	0.5566544927294782	0.6841702222106673	supra_input_relative	-0.022882181110029265	-0.046314137426603674	-0.0034878179033492832	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	precision_at_budget	0.10239792611795204	0.059560956114642426	0.15455507728243312	supra_input_relative	0.012878275462930203	-0.030838187904044363	0.05419559307763758	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	recall_at_budget	0.07692307692307693	0.0414694321990485	0.11994178153717626	supra_input_relative	0.037000973709834475	0.011468386143325054	0.06810274962727163	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	n_eligible_domains	7066.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	n_gained_domains	232.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	n_added_pairs	2054.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	n_direct_eligible	92300.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	n_pred_pairs	555156.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	n_pred_on_gained	18141.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	n_hit	1272.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	n_hit_at_budget	158.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	n_unmapped_signatures	0.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	precision	0.049472076499103526	0.040122687602834974	0.06008299905342438	supra_input_relative	-0.01309017744957551	-0.01804805047271408	-0.008714936233617014	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	precision_novel	0.056330573513288726	0.04508410636505149	0.06953596135648792	supra_input_relative	-0.01802536537841881	-0.025239422789312623	-0.012046753148799902	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	recall	0.7254138266796495	0.6644046309653091	0.7833706054547046	supra_input_relative	0.08325219084712754	0.05284680259433278	0.11636827477706439	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	precision_at_budget	0.15737514518002324	0.11073310296002721	0.21075133659424408	supra_input_relative	0.0678554945250014	0.0070807546596508624	0.12430851547804816	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	recall_at_budget	0.13193768257059396	0.08647556342254428	0.18229232539164764	supra_input_relative	0.09201557935735151	0.046070813118497964	0.1387059888058277	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	n_eligible_domains	7066.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	n_gained_domains	232.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	n_added_pairs	2054.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	n_direct_eligible	182730.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	n_pred_pairs	970929.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	n_pred_on_gained	30118.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	n_hit	1490.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	n_hit_at_budget	271.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	n_unmapped_signatures	0.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	precision	0.06256225394867904	0.049764199468851876	0.07637174843816334	supra_input_relative	0.0	0.0	0.0	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	precision_novel	0.07435593889170754	0.0583685912593337	0.0929798637916141	supra_input_relative	0.0	0.0	0.0	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	recall	0.642161635832522	0.5791523553835786	0.7063650830008805	supra_input_relative	0.0	0.0	0.0	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	precision_at_budget	0.08951965065502183	0.04482245719245641	0.14827457583766732	supra_input_relative	0.0	0.0	0.0	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	recall_at_budget	0.03992210321324245	0.017800235818441437	0.06649255833607211	supra_input_relative	0.0	0.0	0.0	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	n_eligible_domains	7066.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	n_gained_domains	232.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	n_added_pairs	2054.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	n_direct_eligible	360710.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	n_pred_pairs	652605.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	n_pred_on_gained	21083.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	n_hit	1319.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	n_hit_at_budget	82.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	n_unmapped_signatures	0.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	precision	0.0513494389972708	0.04128879493220764	0.06223665095907173	supra_input_relative	-0.011212814951408238	-0.01621797179295059	-0.006897610354801675	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	precision_novel	0.05850512495681216	0.04648394865057949	0.07220308448495688	supra_input_relative	-0.015850813934895375	-0.02296761443198922	-0.01005052805728566	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	recall	0.7419668938656281	0.6840543183381721	0.7972093139129327	supra_input_relative	0.09980525803310614	0.06374302384576358	0.13581417503985174	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	precision_at_budget	0.15254237288135594	0.09748360528539161	0.21521710585255227	supra_input_relative	0.06302272222633411	-0.0019569989156871664	0.12668940608087687	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	recall_at_budget	0.09201557935735151	0.052053513522988204	0.13524833596526473	supra_input_relative	0.05209347614410906	0.010992559413282617	0.09348943798396733	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	n_eligible_domains	7066.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	n_gained_domains	232.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	n_added_pairs	2054.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	n_direct_eligible	617685.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	n_pred_pairs	960668.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	n_pred_on_gained	29679.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	n_hit	1524.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	n_hit_at_budget	189.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	n_unmapped_signatures	0.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	precision	0.07011741359351745	0.055926736492779544	0.08540234644498351	supra_input_relative	0.007555159644838411	0.004580000794198913	0.010564554744699807	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	precision_novel	0.08439490445859872	0.06641689177682678	0.10552878286233401	supra_input_relative	0.010038965566891184	0.006281139443879448	0.014202527209815883	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	recall	0.6192794547224927	0.5566544927294782	0.6841702222106673	supra_input_relative	-0.022882181110029265	-0.046314137426603674	-0.0034878179033492832	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	precision_at_budget	0.10239792611795204	0.059560956114642426	0.15455507728243312	supra_input_relative	0.012878275462930203	-0.030838187904044363	0.05419559307763758	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	recall_at_budget	0.07692307692307693	0.0414694321990485	0.11994178153717626	supra_input_relative	0.037000973709834475	0.011468386143325054	0.06810274962727163	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	n_eligible_domains	7066.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	n_gained_domains	232.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	n_added_pairs	2054.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	n_direct_eligible	92300.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	n_pred_pairs	555156.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	n_pred_on_gained	18141.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	n_hit	1272.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	n_hit_at_budget	158.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	n_unmapped_signatures	0.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+full	precision	0.06256225394867904	0.049764199468851876	0.07637174843816334	supra_input_relative	0.0	0.0	0.0	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+full	precision_novel	0.07435593889170754	0.0583685912593337	0.0929798637916141	supra_input_relative	0.0	0.0	0.0	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+full	recall	0.642161635832522	0.5791523553835786	0.7063650830008805	supra_input_relative	0.0	0.0	0.0	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+full	precision_at_budget	0.08951965065502183	0.04482245719245641	0.14827457583766732	supra_input_relative	0.0	0.0	0.0	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+full	recall_at_budget	0.03992210321324245	0.017800235818441437	0.06649255833607211	supra_input_relative	0.0	0.0	0.0	3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+full	n_eligible_domains	7066.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+full	n_gained_domains	232.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+full	n_added_pairs	2054.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+full	n_direct_eligible	360710.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+full	n_pred_pairs	652605.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+full	n_pred_on_gained	21083.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+full	n_hit	1319.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+full	n_hit_at_budget	82.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+full	n_unmapped_signatures	0.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+single	emergence_enrichment				supra_input_relative				3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+single	emergence_n_associations	0.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+single	emergence_n_predictions	0.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+single	emergence_n_hits	0.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+single	emergence_expected_rate	0.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra	emergence_enrichment	18.507914219083894	16.423244373609716	20.691796298866848	supra_input_relative				3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra	emergence_n_associations	138999.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra	emergence_n_predictions	757046.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra	emergence_n_hits	8993.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra	emergence_expected_rate	0.000641837143462597			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	emergence_enrichment	10.394083359604751	10.169007079335223	10.627954721935444	supra_input_relative				3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	emergence_n_associations	384456.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	emergence_n_predictions	1954777.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	emergence_n_hits	32078.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input	emergence_expected_rate	0.0015787881829566258			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	emergence_enrichment	17.72938395337419	16.17988205517008	19.3832095560866	supra_input_relative				3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	emergence_n_associations	49780.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	emergence_n_predictions	292255.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	emergence_n_hits	3847.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative	emergence_expected_rate	0.0007424489390893004			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	emergence_enrichment	4.154092001297748	4.0944695359633485	4.215936032559123	supra_input_relative				3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	emergence_n_associations	687477.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	emergence_n_predictions	3396138.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	emergence_n_hits	50281.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_output	emergence_expected_rate	0.0035640391544066847			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	emergence_enrichment	10.099310413223956	9.796101309358415	10.406060022268504	supra_input_relative				3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	emergence_n_associations	152561.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	emergence_n_predictions	820574.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	emergence_n_hits	18776.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_relative	emergence_expected_rate	0.00226565408514649			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	emergence_enrichment	4.245210581618124	4.17815592488232	4.314918258917253	supra_input_relative				3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	emergence_n_associations	687346.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	emergence_n_predictions	3386577.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	emergence_n_hits	50332.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_input_output	emergence_expected_rate	0.003500934579151362			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	emergence_enrichment	3.9674494078550997	3.8898933604787715	4.041170098312911	supra_input_relative				3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	emergence_n_associations	253512.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	emergence_n_predictions	1431104.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	emergence_n_hits	30325.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+supra_relative_output	emergence_expected_rate	0.005340946362716772			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+full	emergence_enrichment	4.006447011794354	3.9313639177483455	4.080601497873331	supra_input_relative				3937	1000	direct rows on their own test: q, then h-score descending, then domain and term
+full	emergence_n_associations	347217.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+full	emergence_n_predictions	1858142.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+full	emergence_n_hits	36732.0			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
+full	emergence_expected_rate	0.004934080974114109			supra_input_relative				3937	0	direct rows on their own test: q, then h-score descending, then domain and term
