@@ -410,3 +410,42 @@ def test_subcellular_names(build, tmp_path):
     assert names["SL-0039"] == "Cell membrane"
     assert names["SL-9909"] == "Multi-pass membrane protein"  # IT entries share
     assert names["SL-9906"] == "Extracellular side"  # the SL space, as do IO
+
+
+def test_cells_of_an_earlier_matrix_are_stray(build):
+    """Before D9 (2026-12-22) ``go_baseline`` was GO trained on human
+    proteins; a directory left with that name must not be released."""
+    names = [
+        "go_allspecies_baseline",
+        "go_human_paperparity",
+        "go_allspecies_experimental_custom",
+        "mp_mouse_baseline",
+        "ec_paperparity",
+        "go_baseline",
+        "go_experimental_paperparity",
+        "demo_baseline",
+    ]
+    assert build.stray_cells(names) == [
+        "demo_baseline",
+        "go_baseline",
+        "go_experimental_paperparity",
+    ]
+
+
+def test_the_release_refuses_a_production_dir_with_stray_cells(build, tmp_path):
+    """Before it reads any name source or writes anything."""
+    production = tmp_path / "production"
+    cell = production / "go_baseline"
+    cell.mkdir(parents=True)
+    (cell / "run_manifest_go.json").write_text(json.dumps({"parameters": {}}))
+    (cell / "domain_go_associations_significant.tsv").write_text("domain\n")
+    with pytest.raises(SystemExit, match="go_baseline"):
+        build.main(
+            [
+                "--production-dir",
+                str(production),
+                "--output-dir",
+                str(tmp_path / "final"),
+            ]
+        )
+    assert not (tmp_path / "final").exists()

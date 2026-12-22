@@ -27,7 +27,7 @@ matrix = importlib.util.module_from_spec(_spec)
 sys.modules["run_production_matrix"] = matrix
 _spec.loader.exec_module(matrix)
 
-CELL = "go_experimental_paperparity"
+CELL = "go_allspecies_experimental_paperparity"
 
 
 #: The supra-domain settings a run made today records by default.
@@ -54,6 +54,8 @@ def _command(root, flags):
         "run_dcgo_human.py",
         "--ontology",
         "go",
+        "--species",
+        "allspecies",
         "--evidence-filter",
         "experimental",
         *flags,
@@ -180,34 +182,92 @@ class TestCellNamesFollowTheFlags:
     def test_known_cell_names_are_unchanged(self):
         """On-disk results are addressed by these directory names."""
         cells = dict(matrix.build_matrix())
-        assert cells["go_baseline"] == ["--ontology", "go"]
-        assert cells["go_paperparity"] == [
+        assert "mp_mouse_paperparity" in cells
+        assert "disease_paperparity" not in cells  # flat: no hierarchy
+        # The all-species GO cells run the command they ran before D9, so
+        # the finished cells on disk are reused, not rerun.
+        assert cells["go_allspecies_baseline"] == [
             "--ontology",
             "go",
+            "--species",
+            "allspecies",
+        ]
+        assert cells["go_allspecies_paperparity"] == [
+            "--ontology",
+            "go",
+            "--species",
+            "allspecies",
             *matrix.PAPER_PARITY_FLAGS,
         ]
-        assert "mp_mouse_paperparity" in cells
-        assert "go_allspecies_paperparity" in cells
-        assert "disease_paperparity" not in cells  # flat: no hierarchy
+
+    def test_go_trains_on_all_species_and_keeps_a_human_cell(self):
+        """D9 (2026-12-22): GO's own cells are all-species; human-only GO is
+        kept under a name that says so, and no cell is called plain ``go_*``
+        (before D9 ``go_baseline`` was the human cell)."""
+        cells = dict(matrix.build_matrix())
+        go = {name: flags for name, flags in cells.items() if name.startswith("go_")}
+        assert set(go) == {
+            "go_allspecies_baseline",
+            "go_allspecies_paperparity",
+            "go_human_baseline",
+            "go_human_paperparity",
+            "go_allspecies_experimental_baseline",
+            "go_allspecies_experimental_paperparity",
+        }
+        assert go["go_human_baseline"] == ["--ontology", "go", "--species", "human"]
+        assert go["go_allspecies_experimental_baseline"] == [
+            "--ontology",
+            "go",
+            "--species",
+            "allspecies",
+            "--evidence-filter",
+            "experimental",
+        ]
+
+    def test_only_go_changes_species(self):
+        """The UniProt, disease, HPO and other human layers keep training on
+        human proteins: no --species, so run_dcgo_human.py's default."""
+        model_organisms = {"mp", "wbphenotype", "wbbt", "zfa", "fbcv", "fbbt"}
+        assert set(matrix.SPECIES_FOR_ONTOLOGY) == {"go"} | model_organisms
+        for name, flags in matrix.build_matrix():
+            ontology = flags[flags.index("--ontology") + 1]
+            if ontology not in matrix.SPECIES_FOR_ONTOLOGY:
+                assert "--species" not in flags, name
+                assert not name.startswith(f"{ontology}_human"), name
+
+    def test_cell_names_cover_every_matrix_and_nothing_retired(self):
+        names = matrix.cell_names()
+        custom = {name for name, _ in matrix.build_matrix(["--enable-true-path"])}
+        assert {name for name, _ in matrix.build_matrix()} <= names
+        assert custom <= names
+        assert names == {name for name, _ in matrix.build_matrix()} | custom
+        for retired in (
+            "go_baseline",
+            "go_paperparity",
+            "go_experimental_baseline",
+            "go_experimental_paperparity",
+        ):
+            assert retired not in names
 
     def test_other_flags_do_not_keep_the_paperparity_name(self):
         flags = ["--propagate-annotations", "--enable-true-path", "--min-ic", "1"]
         cells = matrix.build_matrix(flags)
         names = [name for name, _ in cells]
         assert not any(name.endswith("_paperparity") for name in names)
-        assert "go_custom" in names
-        assert "go_experimental_custom" in names
-        assert dict(cells)["go_custom"] == ["--ontology", "go", *flags]
+        assert "go_allspecies_custom" in names
+        assert "go_allspecies_experimental_custom" in names
+        assert "go_human_custom" in names
+        assert dict(cells)["ec_custom"] == ["--ontology", "ec", *flags]
         # The overall-test cells are untouched by the override.
-        assert dict(cells)["go_baseline"] == ["--ontology", "go"]
+        assert dict(cells)["ec_baseline"] == ["--ontology", "ec"]
 
     def test_the_paper_model_flag_alone_keeps_the_paperparity_name(self):
         cells = dict(matrix.build_matrix(["--paper-model"]))
-        assert cells["go_paperparity"] == ["--ontology", "go", "--paper-model"]
+        assert cells["ec_paperparity"] == ["--ontology", "ec", "--paper-model"]
 
     def test_the_min_ic_floor_is_not_part_of_the_name(self):
         flags = [*matrix.PAPER_PARITY_FLAGS[:3]]  # the three stages, no floor
-        assert "go_paperparity" in dict(matrix.build_matrix(flags))
+        assert "ec_paperparity" in dict(matrix.build_matrix(flags))
 
     def test_flags_with_no_stage_are_refused(self):
         """They would duplicate each layer's overall-test (baseline) cell."""
@@ -249,7 +309,7 @@ class TestCellNamesFollowTheFlags:
             "--extra-arg=--fdr-threshold",
             "--extra-arg=0.001",
             "--only",
-            "go_baseline",
+            "go_allspecies_baseline",
         ]
         assert matrix.main(argv) == 0
-        assert capsys.readouterr().out.split("\t")[0] == "go_baseline"
+        assert capsys.readouterr().out.split("\t")[0] == "go_allspecies_baseline"

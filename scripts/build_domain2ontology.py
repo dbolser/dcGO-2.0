@@ -68,7 +68,7 @@ import json
 import re
 import sys
 import zipfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -76,6 +76,7 @@ from loguru import logger
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from scripts.run_production_matrix import cell_names  # noqa: E402
 from src.gwas_annotation_source import normalise_efo_id  # noqa: E402
 from src.runner import (  # noqa: E402
     CUSTOM,
@@ -719,6 +720,19 @@ def iter_cells(production_dir: Path) -> Iterator[tuple[str, Path, dict]]:
         yield cell_dir.name, associations, manifest
 
 
+def stray_cells(names: Iterable[str]) -> list[str]:
+    """The *names* that are not cells of the current production matrix.
+
+    Such a directory is left over from an earlier matrix whose cells were
+    named otherwise; releasing it would publish an old run under a name the
+    current matrix gives to another (before D9, 2026-12-22, ``go_baseline``
+    was GO trained on human proteins; GO's cells are now ``go_allspecies_*``
+    and ``go_human_*``).
+    """
+    known = cell_names()
+    return sorted(name for name in names if name not in known)
+
+
 def annotate_cell(
     cell: str,
     associations: Path,
@@ -870,6 +884,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    cells = [
+        found
+        for found in iter_cells(args.production_dir)
+        if not args.cells or found[0] in args.cells
+    ]
+    stray = stray_cells(cell for cell, _, _ in cells)
+    if stray:
+        raise SystemExit(
+            f"Not cells of the current production matrix: {', '.join(stray)} "
+            f"(in {args.production_dir}). They were left by an earlier matrix "
+            "whose cells were named otherwise; move them out of the production "
+            "directory, or rerun the matrix into a new one "
+            "(scripts/run_production_matrix.py --list shows the cell names)"
+        )
+
     missing_inputs = [str(path) for path in NAME_INPUTS.values() if not path.exists()]
     if missing_inputs:
         raise SystemExit(
@@ -886,9 +915,7 @@ def main(argv: list[str] | None = None) -> int:
 
     results: list[CellResult] = []
     commits: set[str] = set()
-    for cell, associations, manifest in iter_cells(args.production_dir):
-        if args.cells and cell not in args.cells:
-            continue
+    for cell, associations, manifest in cells:
         result = annotate_cell(
             cell, associations, manifest, sources, domain_names, args.output_dir
         )
@@ -914,6 +941,18 @@ def main(argv: list[str] | None = None) -> int:
             "--cells to refresh it"
         )
     else:
+        written = {result.output.name for result in results}
+        leftover = sorted(
+            path.name
+            for path in args.output_dir.glob("domain2-*.tsv.gz")
+            if path.name not in written
+        )
+        if leftover:
+            logger.warning(
+                f"{args.output_dir} also holds tables not built now and not in "
+                f"INDEX.md: {', '.join(leftover)}. Remove them before "
+                "publishing the release"
+            )
         write_index(results, args.output_dir, commits)
         logger.info(f"Wrote {args.output_dir / 'INDEX.md'} ({len(results)} cells)")
     return 0
