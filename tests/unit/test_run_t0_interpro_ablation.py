@@ -572,6 +572,31 @@ def test_a_cell_ranked_the_old_way_is_not_replaced(suffix, monkeypatch, capsys):
     assert "another ranking rule" in capsys.readouterr().err
 
 
+def test_a_match_cell_ranked_the_old_way_is_refused(monkeypatch, capsys):
+    # Its budget may have counted ancestor rows: refused before any step.
+    monkeypatch.chdir(runbook.REPO)
+    args = ["--dry-run", "--species", "allspecies", "--match-cell", V3_EVAL_DIR]
+    args += ["--eval-dir", "validation/ablation_cells/absent_cell"]
+    args += ["--run-dir", "results/ablation-t0interpro/ipr_manual_v3_allspecies"]
+    assert runbook.main(args) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "match a cell scored under another ranking rule" in captured.err
+
+
+def test_rescoring_keeps_the_earlier_cells_evaluation_log(tmp_path):
+    run_dir = tmp_path / "runs"
+    v3, v4 = tmp_path / "cell_v3", tmp_path / "cell_v4"
+    assert runbook.step_log(run_dir, v4, "full") == run_dir / "full.log"
+    assert runbook.step_log(run_dir, v3, "full") == run_dir / "full.log"
+    for step in ("verify", "extract", "eval"):
+        old, new = (
+            runbook.step_log(run_dir, v3, step),
+            runbook.step_log(run_dir, v4, step),
+        )
+        assert old != new and new == run_dir / f"{step}_cell_v4.log"
+
+
 def test_a_cell_ranked_this_way_is_rescored_in_place(tmp_path):
     table = tmp_path / "ablation_domain_centric.tsv"
     table.write_text(f"rung\tmetric\tranking\nsingle\tprecision\t{runbook.RANKING}\n")

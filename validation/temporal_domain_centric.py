@@ -519,7 +519,7 @@ def domain_counts(
         pred_on_gained_b=on_gained_b,
         known_on_gained_b=known_b,
         n_pred_pairs=n_pred,
-        n_direct_eligible=len(direct),
+        n_direct_eligible=sum(1 for r in direct if r.direct),
         n_unmapped_signatures=rung.n_unmapped_signatures,
     )
 

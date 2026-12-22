@@ -884,14 +884,15 @@ class TestTrainingLabelLeaks:
 class TestMatchCell:
     COLUMNS = ("rung", "interpro_sha256", "t1_gaf_sha256")
 
-    def _cell(self, tmp_path, rows, budgets=None):
+    def _cell(self, tmp_path, rows, budgets=None, ranking=None):
+        ranking = ab.tdc.RANKING if ranking is None else ranking
         cell = tmp_path / "cell"
         cell.mkdir()
         lines = ["\t".join(self.COLUMNS)] + ["\t".join(row) for row in rows]
         (cell / "ablation_provenance.tsv").write_text("\n".join(lines) + "\n")
         if budgets is not None:
-            body = "rung\tmetric\tbudget\n" + "".join(
-                f"single\tprecision\t{b}\n" for b in budgets
+            body = "rung\tmetric\tbudget\tranking\n" + "".join(
+                f"single\tprecision\t{b}\t{ranking}\n" for b in budgets
             )
             (cell / "ablation_domain_centric.tsv").write_text(body)
         return cell
@@ -931,8 +932,16 @@ class TestMatchCell:
         with pytest.raises(ValueError, match="not one"):
             ab.match_cell_budget(cell)
 
-    def test_the_committed_v3_cell_reads(self):
+    def test_a_cell_ranked_another_way_gives_no_budget(self, tmp_path):
+        # The rule before 2026-12-21 counted a propagated file's ancestor rows
+        # in the default budget: its budget is not this rule's.
+        cell = self._cell(tmp_path, [], budgets=[3937], ranking="")
+        with pytest.raises(ValueError, match="before 2026-12-21"):
+            ab.match_cell_budget(cell)
+
+    def test_the_committed_v3_cell_is_refused_as_a_match(self):
         cell = _ROOT / "validation/ablation_cells/ipr_manual_t0interpro_v3"
-        assert ab.match_cell_budget(cell) == 3937
         problems, _ = ab.match_cell_problems(cell, {})
-        assert problems == []
+        assert problems == []  # its evaluation inputs still read ...
+        with pytest.raises(ValueError, match="ranks precision_at_budget"):
+            ab.match_cell_budget(cell)  # ... but not its budget

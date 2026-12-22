@@ -288,6 +288,8 @@ def test_ancestor_rows_are_not_counted_in_the_budget(delta):
         )
     }
     assert by[("p", "n_hit_at_budget")] == 2
+    # ... and so does the count reported beside it, which agrees with it.
+    assert by[("p", "n_direct_eligible")] == 2
 
 
 SIGNIFICANT = (
