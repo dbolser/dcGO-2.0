@@ -716,9 +716,6 @@ def iter_cells(production_dir: Path) -> Iterator[tuple[str, Path, dict]]:
         manifest = json.loads(manifests[0].read_text())
         label = manifests[0].stem.removeprefix("run_manifest_")
         associations = cell_dir / f"domain_{label}_associations_significant.tsv"
-        if not associations.exists():
-            logger.warning(f"Skipping {cell_dir.name}: {associations.name} missing")
-            continue
         yield cell_dir.name, associations, manifest
 
 
@@ -727,19 +724,23 @@ def unfinished_cells(cells: Iterable[tuple[str, Path, dict]]) -> list[str]:
 
     A run writes its manifest as ``running`` before the expensive stages and
     as ``completed`` with output hashes at the end, so a table left by an
-    interrupted run can sit at its final path with complete-looking rows.
-    One line per cell whose manifest is not ``completed``, records no hash
-    for its significant table, or records a hash the file no longer has.
+    interrupted run can sit at its final path with complete-looking rows, or
+    not exist yet at all. One line per cell whose manifest is not
+    ``completed``, whose significant table is missing, or whose manifest
+    records no matching hash for it.
     """
     problems = []
     for name, associations, manifest in cells:
         if manifest.get("status") != "completed":
             problems.append(f"{name}: run manifest is {manifest.get('status')!r}")
             continue
+        if not associations.exists():
+            problems.append(f"{name}: {associations.name} missing")
+            continue
         recorded = next(
             (
                 out.get("sha256")
-                for out in manifest.get("outputs", [])
+                for out in (manifest.get("outputs") or [])
                 if out.get("role") == "significant_associations"
             ),
             None,
@@ -896,7 +897,7 @@ def write_index(
         "  go-basic.obo (1 association row).",
         "",
     ]
-    (output_dir / "INDEX.md").write_text("\n".join(lines))
+    (output_dir / "INDEX.md").write_text("\n".join(lines), encoding="utf-8")
 
 
 def main(argv: list[str] | None = None) -> int:

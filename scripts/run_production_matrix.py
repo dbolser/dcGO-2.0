@@ -38,8 +38,9 @@ proteins, domains are species-agnostic. Every other layer trains on human
 proteins (``run_dcgo_human.py``'s default ``--species``). A layer's species is
 in its cell name unless it is human.
 
-Restartable: a run whose output directory already contains its run manifest is
-skipped, so a crashed or interrupted matrix resumes where it stopped. Per-run
+Restartable: a run whose output directory already contains a ``completed`` run
+manifest is skipped, so a crashed or interrupted matrix resumes where it
+stopped (manifests left ``running`` or failed are re-run). Per-run
 failures are recorded and do not stop the matrix. A cell on disk is skipped
 only if it is the cell this matrix would run: the same command, and the same
 supra-domain settings (``--supra-mode``, ``--supra-source``,

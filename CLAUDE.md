@@ -89,7 +89,7 @@ are fixed. `uv run mypy src/` reports the full migration backlog.
 
 ### Testing
 ```bash
-uv run pytest                          # all tests (1459, ~1.5 min)
+uv run pytest                          # all tests (1,571+, ~1.5 min)
 uv run pytest tests/unit -v            # unit tests
 uv run pytest tests/integration -v     # integration tests
 uv run pytest --cov=src --cov-report=html
@@ -420,10 +420,11 @@ unchanged and 333,478 are supra-domain (14,541,186 before)
   benchmark (§2, `validation/temporal_benchmark.py`), the multi-ontology breadth
   test (§2, `validation/temporal_breadth.py`), the published-dcGO comparison
   (§3, `validation/compare_original_dcgo.py`: precision 0.54–0.63 on the shared
-  SCOP superfamily space in the committed table of 2026-08-04, 0.53–0.62 in
-  the rerun of 2026-12-01, a change from the 2026-10-15 method fixes;
-  **recall against them is not interpretable** — they
-  are all-species and 2016, we are human-only and 2026), and the §4 ablation
+  SCOP superfamily space in the committed human-only table of 2026-08-04,
+  0.53–0.62 in the human-only rerun of 2026-12-01, a change from the
+  2026-10-15 method fixes; **human-only recall against them is not
+  interpretable** — they are all-species and 2016, while the 2026-12-22 D9
+  rerun compares all-species against all-species), and the §4 ablation
   with bootstrap CIs and a permutation null (`validation/ablation.py`,
   `validation/resampling.py`). dcGO clears a 100–200-permutation random-domain
   null in every cell at the attainable p-floor, and beats the naive **F_max**

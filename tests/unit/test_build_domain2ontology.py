@@ -480,3 +480,35 @@ def test_only_the_output_of_a_completed_run_is_released(build, tmp_path):
     assert len(problems) == 2
     assert any("go_human_baseline" in p and "running" in p for p in problems)
     assert any("go_allspecies_paperparity" in p and "differs" in p for p in problems)
+
+
+def test_unfinished_cells_catches_missing_table_and_null_outputs(build, tmp_path):
+    """A cell killed before writing its significant TSV (or with outputs=null)
+    must not be silently skipped by iter_cells()."""
+    production = tmp_path / "production"
+
+    early_kill = production / "go_human_baseline"
+    early_kill.mkdir(parents=True)
+    (early_kill / "run_manifest_go.json").write_text(json.dumps({"status": "running"}))
+
+    deleted_table = production / "go_human_paperparity"
+    deleted_table.mkdir(parents=True)
+    (deleted_table / "run_manifest_go.json").write_text(
+        json.dumps({"status": "completed", "outputs": []})
+    )
+
+    _cell(
+        production,
+        "go_allspecies_baseline",
+        "domain\nIPR1\n",
+        {"status": "completed", "outputs": None},
+    )
+
+    problems = build.unfinished_cells(build.iter_cells(production))
+    assert len(problems) == 3
+    assert any("go_human_baseline" in p and "running" in p for p in problems)
+    assert any("go_human_paperparity" in p and "missing" in p for p in problems)
+    assert any(
+        "go_allspecies_baseline" in p and "no significant-table hash" in p
+        for p in problems
+    )
