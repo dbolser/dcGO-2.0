@@ -13,8 +13,9 @@ the combination *and* for each of its parts, which the association table does
 not carry. The architectures are rebuilt with the run's ``--domain-key`` and
 ``--supra-source`` (by default combinations come from Pfam-matched InterPro
 entries only, InterPro's own definition of a domain architecture; single
-entries are unaffected), and a run whose manifest records other settings is
-refused. A sub-pair the run left out of its tests as a repeat of one of its
+entries are unaffected), from the files for the run's ``--species`` and with
+its ``--evidence-filter``; a run whose manifest records other settings is
+refused (so the all-species GO cell needs ``--species allspecies``). A sub-pair the run left out of its tests as a repeat of one of its
 parts (``--supra-duplicates drop``) still has carriers here, so a triple is
 still compared with it.
 
@@ -244,6 +245,25 @@ def build_novelty_reference(
     return mapping, f"InterPro2GO: {len(mapping):,} domains with curated terms"
 
 
+def rebuild_settings(args: argparse.Namespace) -> Dict[str, object]:
+    """The run parameters this script rebuilds the run's inputs with.
+
+    The architectures and annotations are rebuilt from the files for
+    ``--species`` with ``--evidence-filter``, keyed as ``--domain-key`` and
+    combined from the rows ``--supra-source`` allows, so each must match the
+    run's manifest; a run on other inputs would be ranked against the wrong
+    universe without any error. Sub-combinations are spelled canonically
+    (src.surprise_score), so only bag-mode supra-domains can be scored.
+    """
+    return {
+        "species": args.species,
+        "evidence_filter": args.evidence_filter,
+        "domain_key": args.domain_key,
+        "supra_mode": "bag",
+        "supra_source": effective_supra_source(args.domain_key, args.supra_source),
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Rank emergent domain-combination predictions by surprise score",
@@ -427,22 +447,10 @@ def main() -> int:
         )
         return 1
 
-    # The architectures are rebuilt below, so they must be keyed as the run's
-    # were and combined from the same rows. Sub-combinations are spelled
-    # canonically (src.surprise_score), so only bag-mode supra-domains can be
-    # scored. A run without a manifest is not checked.
+    # A run without a manifest is not checked.
     manifest = associations_path.parent / manifest_filename(ontology_label)
     if manifest.exists():
-        mismatches = parameter_mismatches(
-            manifest,
-            {
-                "domain_key": args.domain_key,
-                "supra_mode": "bag",
-                "supra_source": effective_supra_source(
-                    args.domain_key, args.supra_source
-                ),
-            },
-        )
+        mismatches = parameter_mismatches(manifest, rebuild_settings(args))
         for problem in mismatches:
             logger.error(f"Settings mismatch — {manifest}: {problem}")
         if mismatches:

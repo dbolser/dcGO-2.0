@@ -250,3 +250,61 @@ class TestAssociationsFile:
         path.write_text("domain\tgo_term\tadj_p_value\tconstituent_domains\n")
         with pytest.raises(SystemExit, match="ec_term"):
             driver.parse_associations(path, "ec_term")
+
+
+class TestRunSettingsCheck:
+    """The ranking refuses a run made on other inputs than it would rebuild."""
+
+    @staticmethod
+    def manifest(tmp_path, **params):
+        import json
+
+        recorded = {
+            "species": "human",
+            "evidence_filter": "manual",
+            "domain_key": "interpro",
+            "supra_mode": "bag",
+            "supra_source": "pfam",
+        }
+        recorded.update(params)
+        path = tmp_path / "run_manifest_go.json"
+        path.write_text(json.dumps({"parameters": recorded}))
+        return path
+
+    @staticmethod
+    def args(**overrides):
+        import argparse
+
+        values = {
+            "species": "human",
+            "evidence_filter": "manual",
+            "domain_key": "interpro",
+            "supra_source": "pfam",
+        }
+        values.update(overrides)
+        return argparse.Namespace(**values)
+
+    def test_matching_run_passes(self, driver, tmp_path):
+        manifest = self.manifest(tmp_path)
+        assert (
+            driver.parameter_mismatches(manifest, driver.rebuild_settings(self.args()))
+            == []
+        )
+
+    def test_all_species_run_ranked_with_human_inputs_is_refused(
+        self, driver, tmp_path
+    ):
+        # The GO production cell trains on all species (D9); --species
+        # defaults to human, which would rebuild a human universe.
+        manifest = self.manifest(tmp_path, species="allspecies")
+        problems = driver.parameter_mismatches(
+            manifest, driver.rebuild_settings(self.args())
+        )
+        assert problems == ["run species=allspecies, evaluator human"]
+
+    def test_other_evidence_filter_is_refused(self, driver, tmp_path):
+        manifest = self.manifest(tmp_path, evidence_filter="experimental")
+        problems = driver.parameter_mismatches(
+            manifest, driver.rebuild_settings(self.args())
+        )
+        assert problems == ["run evidence_filter=experimental, evaluator manual"]
