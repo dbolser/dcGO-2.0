@@ -835,18 +835,28 @@ def annotate_cell(
     )
 
 
-def write_index(results: list[CellResult], output_dir: Path, commits: set[str]) -> None:
+def write_index(
+    results: list[CellResult],
+    output_dir: Path,
+    commits: set[str],
+    production_dir: Path = Path("results/production"),
+) -> None:
     commit_note = ", ".join(sorted(c for c in commits if c)) or "unknown"
+    regenerate = "uv run python scripts/build_domain2ontology.py"
+    if production_dir != Path("results/production"):
+        regenerate += f" --production-dir {production_dir}"
+    if output_dir != Path("results/final"):
+        regenerate += f" --output-dir {output_dir}"
     lines = [
         "# Domain→ontology mapping release",
         "",
         f"Annotated significant domain→term associations for {len(results)}",
-        "cells of the production matrix (`results/production/`, git",
+        f"cells of the production matrix (`{production_dir}/`, git",
         f"`{commit_note}`). Built by `scripts/build_domain2ontology.py`; the",
         "`sha256` column pins each cell's source association file via its run",
         "manifest. Term/domain id→name companion tables are in `names/`.",
         "",
-        "Regenerate with: `uv run python scripts/build_domain2ontology.py`",
+        f"Regenerate with: `{regenerate}`",
         "",
         "Columns are the production output with `domain_name` and `term_name`",
         'inserted (supra-domain names join constituents with " + "). Unnamed',
@@ -990,7 +1000,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"INDEX.md: {', '.join(leftover)}. Remove them before "
                 "publishing the release"
             )
-        write_index(results, args.output_dir, commits)
+        write_index(results, args.output_dir, commits, args.production_dir)
         logger.info(f"Wrote {args.output_dir / 'INDEX.md'} ({len(results)} cells)")
     return 0
 

@@ -79,3 +79,17 @@ def test_the_index_explains_the_labels(build, tmp_path: Path) -> None:
     index = (tmp_path / "INDEX.md").read_text(encoding="utf-8")
     assert "`overall-test`" in index
     assert "`paper-model`" in index
+
+
+def test_the_index_names_the_production_directory_it_was_built_from(
+    build, tmp_path: Path
+) -> None:
+    source = Path("results/production_2026-12-22")
+    build.write_index([], tmp_path, {"deadbeef"}, source)
+    index = (tmp_path / "INDEX.md").read_text(encoding="utf-8")
+    assert "`results/production_2026-12-22/`" in index
+    assert "`results/production/`" not in index
+    assert (
+        f"--production-dir results/production_2026-12-22 --output-dir {tmp_path}`"
+        in index
+    )
