@@ -449,3 +449,34 @@ def test_the_release_refuses_a_production_dir_with_stray_cells(build, tmp_path):
             ]
         )
     assert not (tmp_path / "final").exists()
+
+
+def _cell(production, name, table, manifest):
+    cell = production / name
+    cell.mkdir(parents=True)
+    (cell / "domain_go_associations_significant.tsv").write_text(table)
+    (cell / "run_manifest_go.json").write_text(json.dumps(manifest))
+    return cell
+
+
+def test_only_the_output_of_a_completed_run_is_released(build, tmp_path):
+    from src.run_manifest import sha256_file
+
+    production = tmp_path / "production"
+    good = _cell(production, "go_allspecies_baseline", "domain\nIPR1\n", {})
+    digest = sha256_file(good / "domain_go_associations_significant.tsv")
+    out = [{"role": "significant_associations", "sha256": digest}]
+    (good / "run_manifest_go.json").write_text(
+        json.dumps({"status": "completed", "outputs": out, "parameters": {}})
+    )
+    _cell(production, "go_human_baseline", "domain\nIPR1\n", {"status": "running"})
+    _cell(
+        production,
+        "go_allspecies_paperparity",
+        "domain\nIPR1\nIPR2\n",  # rows written after the hash was taken
+        {"status": "completed", "outputs": out},
+    )
+    problems = build.unfinished_cells(build.iter_cells(production))
+    assert len(problems) == 2
+    assert any("go_human_baseline" in p and "running" in p for p in problems)
+    assert any("go_allspecies_paperparity" in p and "differs" in p for p in problems)

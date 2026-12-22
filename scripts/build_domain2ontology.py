@@ -78,6 +78,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from scripts.run_production_matrix import cell_names  # noqa: E402
 from src.gwas_annotation_source import normalise_efo_id  # noqa: E402
+from src.run_manifest import sha256_file  # noqa: E402
 from src.runner import (  # noqa: E402
     CUSTOM,
     OVERALL_TEST,
@@ -720,6 +721,35 @@ def iter_cells(production_dir: Path) -> Iterator[tuple[str, Path, dict]]:
         yield cell_dir.name, associations, manifest
 
 
+def unfinished_cells(cells: Iterable[tuple[str, Path, dict]]) -> list[str]:
+    """Cells whose table is not the finished output of a completed run.
+
+    A run writes its manifest as ``running`` before the expensive stages and
+    as ``completed`` with output hashes at the end, so a table left by an
+    interrupted run can sit at its final path with complete-looking rows.
+    One line per cell whose manifest is not ``completed``, records no hash
+    for its significant table, or records a hash the file no longer has.
+    """
+    problems = []
+    for name, associations, manifest in cells:
+        if manifest.get("status") != "completed":
+            problems.append(f"{name}: run manifest is {manifest.get('status')!r}")
+            continue
+        recorded = next(
+            (
+                out.get("sha256")
+                for out in manifest.get("outputs", [])
+                if out.get("role") == "significant_associations"
+            ),
+            None,
+        )
+        if not recorded:
+            problems.append(f"{name}: manifest records no significant-table hash")
+        elif sha256_file(associations) != recorded:
+            problems.append(f"{name}: {associations.name} differs from its manifest")
+    return problems
+
+
 def stray_cells(names: Iterable[str]) -> list[str]:
     """The *names* that are not cells of the current production matrix.
 
@@ -897,6 +927,13 @@ def main(argv: list[str] | None = None) -> int:
             "whose cells were named otherwise; move them out of the production "
             "directory, or rerun the matrix into a new one "
             "(scripts/run_production_matrix.py --list shows the cell names)"
+        )
+    unfinished = unfinished_cells(cells)
+    if unfinished:
+        raise SystemExit(
+            "Not the output of a completed run, so not released:\n  "
+            + "\n  ".join(unfinished)
+            + "\nRerun those cells (scripts/run_production_matrix.py) first."
         )
 
     missing_inputs = [str(path) for path in NAME_INPUTS.values() if not path.exists()]

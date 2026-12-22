@@ -1995,7 +1995,7 @@ to the pre-registration, and are to be reported as such. Tracked in
   `…_v4_allspecies` (all species; budget 3,937 taken from v4; the
   evaluation is identical, only the training universe differs). The
   primary endpoint is precision at the budget: each rung's top 3,937
-  direct single-domain associations are extended to their GO ancestors and
+  direct single-domain associations on the 7,066 eligible domains (InterPro entries in both InterPro2GO releases and in the human t0 domain set the evaluation passes as `--interpro`) are extended to their GO ancestors and
   deduplicated, and of those pairs on domains that later gained an
   InterPro2GO pair, it is the share that are pairs curators added. All species:
 
@@ -2013,8 +2013,8 @@ to the pre-registration, and are to be reported as such. Tracked in
   [−0.040, 0.007], MF −0.068 [−0.105, −0.032]. The single-domain part of
   the primary endpoint ties three rungs, `single`, `supra` and
   `supra_output` (0.157, 271 hits each), and the secondary endpoint does not
-  separate them (`supra_output` − `supra` is exactly 0). The rule alone
-  would pick the simplest of them, `single`. The primary endpoint also has
+  separate them (`supra_output` − `supra` is exactly 0), so the rule
+  does not resolve the tie: its only tie-break is the secondary endpoint. The primary endpoint also has
   a supra-domain part: temporal enrichment, how many times more often a
   rung's supra-domain associations were later curated on carriers
   unannotated at t0 than the terms' own base rate. It is measured only for
@@ -2050,8 +2050,9 @@ to the pre-registration, and are to be reported as such. Tracked in
   0.143], and recall at the budget (the share of the 2,054 added pairs
   predicted) 0.132 [0.086, 0.182] against 0.045 [0.018, 0.075]. Over all
   its predictions all species recovers 72.5% of the added pairs against
-  17.2%, but from 970,929 predicted pairs against 123,526, and its
-  precision over all predictions falls from 0.084 to 0.049; that
+  17.2%, but from 970,929 predicted pairs against 123,526 on the 7,066 eligible domains (InterPro entries in both InterPro2GO releases and in the human t0 domain set the evaluation passes as `--interpro`),
+  and its precision over the predictions on domains that gained a pair
+  falls from 0.084 (354 of 4,207) to 0.049 (1,490 of 30,118); that
   comparison mixes the gain with the volume. Protein-level F_max at IC ≥ 2
   (point estimates): BP 0.159 [0.133, 0.195] → 0.202 [0.171, 0.236], MF
   0.301 [0.249, 0.366] → 0.332 [0.284, 0.391], CC 0.142 [0.111, 0.175] →
