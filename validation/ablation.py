@@ -1391,11 +1391,22 @@ def match_cell_problems(
 
 def match_cell_budget(cell: Path) -> int | None:
     """The fixed budget of ``cell``'s ``precision_at_budget`` rows (``None``:
-    the cell has no domain-centric table). One value or a ``ValueError``."""
+    the cell has no domain-centric table). One value, ranked as
+    :data:`temporal_domain_centric.RANKING`, or a ``ValueError``."""
     table = cell / "ablation_domain_centric.tsv"
     if not table.exists():
         return None
-    budgets = {row["budget"] for row in _read_tsv(table) if row.get("budget")}
+    rows = _read_tsv(table)
+    # A cell ranked another way may have counted its budget another way (the
+    # rule before 2026-12-21 counted a propagated file's ancestor rows).
+    rankings = {row.get("ranking") or "" for row in rows}
+    if rankings != {tdc.RANKING}:
+        shown = sorted(r or "q, then ids (before 2026-12-21)" for r in rankings)
+        raise ValueError(
+            f"{table} ranks precision_at_budget by {'; '.join(shown)}, "
+            f"not {tdc.RANKING!r}"
+        )
+    budgets = {row["budget"] for row in rows if row.get("budget")}
     if len(budgets) != 1:
         raise ValueError(f"{table} records budgets {sorted(budgets)}, not one")
     return int(float(budgets.pop()))

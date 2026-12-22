@@ -4,7 +4,9 @@ TODO.md P0 "Remove temporal look-ahead from domain architectures": the committed
 cell trains on GOA release 205 (2021-04-21) but reads the 2026-07 protein2ipr,
 both in training and in the evaluator's transfer step. InterPro 85.0
 (2021-04-08) is the last release before the t0 GAF. Three steps, each printed
-before it runs and logged to ``<run-dir>/<step>.log``:
+before it runs and logged to ``<run-dir>/<step>.log`` (a training rung) or
+``<run-dir>/<step>_<eval-dir name>.log`` (the other steps, so rescoring a run
+directory into a new cell keeps the earlier cell's logs; :func:`step_log`):
 
 1. **Extract** the human subset of the archived protein2ipr. Proteins are
    selected by the t0 *and* t1 GAFs under any evidence, so every training
@@ -537,6 +539,20 @@ def ranking_conflicts(eval_dir: Path) -> list[str]:
     return [f"{table} ranks precision_at_budget by {'; '.join(shown)}"]
 
 
+def step_log(run_dir: Path, eval_dir: Path, name: str) -> Path:
+    """Where step ``name``'s output is logged.
+
+    A training rung belongs to the run directory: ``<run-dir>/<rung>.log``.
+    Every other step (archive check, extraction, evaluation) is named after
+    the evaluation directory too, because one run directory can be scored
+    into several cells: rescoring the v3 runs into a v4 cell must not replace
+    the v3 cell's evaluation log.
+    """
+    if name in RUNGS:
+        return run_dir / f"{name}.log"
+    return run_dir / f"{name}_{eval_dir.name}.log"
+
+
 def training_subset_for(
     species: str, subset: Path, training_subset: Path | None = None
 ) -> Path:
@@ -866,6 +882,19 @@ def main(argv: list[str] | None = None) -> int:
         match_cell = default_match_cell(
             args.species, evidence_filter, args.fdr_threshold, args.manifests
         )
+    # A cell scored under another ranking rule may hold another budget (the
+    # old default budget counted a propagated file's ancestor rows): refused
+    # here, before any rung is trained, as validation/ablation.py would.
+    conflicts = [] if match_cell is None else ranking_conflicts(match_cell)
+    if conflicts:
+        for problem in conflicts:
+            print(problem, file=sys.stderr)
+        print(
+            "Refusing to match a cell scored under another ranking rule: "
+            "choose a --match-cell scored under this one.",
+            file=sys.stderr,
+        )
+        return 2
     steps = build_steps(
         args.source,
         args.subset,
@@ -896,7 +925,7 @@ def main(argv: list[str] | None = None) -> int:
 
     run_dir.mkdir(parents=True, exist_ok=True)
     for name, cmd in steps:
-        log = run_dir / f"{name}.log"
+        log = step_log(run_dir, eval_dir, name)
         if name in stale:
             print(f"[{name}] finished run is stale: {'; '.join(stale[name])}")
         print(f"[{name}] {' '.join(cmd)}  > {log}", flush=True)
