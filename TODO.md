@@ -502,9 +502,9 @@ implementation.
   4.15× [4.09, 4.22] and `full` 4.01× [3.93, 4.08] (no paired intervals;
   the output-propagation rungs are pooled with their ancestor rows, so
   their low values are partly those rows). It cannot compare `supra` with
-  `single`, which has no supra-domains. The owner kept supra-domains, so
-  the configuration chosen is `overall-test`; that is the owner's choice,
-  not the rule's, and post hoc. The default configuration stays
+  `single`, which has no supra-domains. The owner kept supra-domains
+  (2026-12-22), so the configuration chosen is `overall-test`; that is the
+  owner's choice, not the rule's, and post hoc. The default configuration stays
   `overall-test`; `paper-model` stays an option, significantly worse than
   `overall-test` on the single-domain endpoint and than `single` on MF
   F_max in this cell. The human cell (`…_v4`) is unchanged and inconclusive: its
@@ -545,19 +545,33 @@ implementation.
   - [ ] rerun the GO surprise ranking on `go_allspecies_baseline` with
     `--species allspecies` (the 2026-12-01 chain ranked `go_baseline`) and
     the published-dcGO comparison on `ssf/go_allspecies_baseline`;
-  - [ ] owner to confirm that D9 stops at GO: the decision text also
-    covers "any other layer that has an all-species annotation set", and
-    the Swiss-Prot layers (EC, keyword, subcellular, ligand, cofactor,
-    Rhea, the `DR` vocabularies) have one, but no held-out test covers
-    them trained on all species, so they were left human;
-  - [ ] owner to confirm that the experimental-evidence GO cells should
-    move to all species (`go_allspecies_experimental_*`): the matrix no
-    longer makes a human experimental-evidence GO cell, so
-    `paper/EVIDENCE_LEDGER.md` M5/M6 (human, 2026-08-18) have no current
-    counterpart;
+  - [x] D9 stops at GO (owner, 2026-12-22). The Swiss-Prot layers (EC,
+    keyword, subcellular, ligand, cofactor, Rhea, the `DR` vocabularies)
+    have all-species annotation but stay human-trained until tested; see
+    the open item "Test the Swiss-Prot layers under species and the
+    hierarchy flags" below;
+  - [x] the experimental-evidence GO cells train on all species
+    (`go_allspecies_experimental_*`; owner, 2026-12-22). The matrix makes
+    no human experimental-evidence GO cell, so `paper/EVIDENCE_LEDGER.md`
+    M5/M6 (human, 2026-08-18) have no current counterpart;
   - [ ] a paired bootstrap of protein-level F_max across the human and
     all-species t0 cells (same proteins), to replace the point estimates
     quoted above.
+- [ ] **Test the Swiss-Prot layers under species and the hierarchy flags
+  (owner, 2026-12-22).** The UniProt-native layers (EC, keyword,
+  subcellular, ligand, cofactor, Rhea, `DR` vocabularies) were added
+  quickly; the owner wants them, and wants to see how they behave trained
+  on human against all species and under input propagation, the relative
+  test and output propagation, as GO was. Needs a held-out split per
+  layer (an older Swiss-Prot release as t0). Related open question from
+  the owner: the best source for the widest range of ontologies that
+  covers many species (the dcGO data used in Nomaly covers GO, EC, MP and
+  others) — candidates to assess: UniProt-GOA (GO) and Swiss-Prot (EC,
+  Rhea, ChEBI, keywords, locations) for function; the Alliance of Genome
+  Resources (disease and phenotype annotations for human and six model
+  organisms) and the Monarch Initiative (cross-species phenotypes linked
+  through uPheno) for phenotypes and disease; Reactome (pathways
+  projected across species by orthology).
 - [ ] **Settle the two open rules of the pre-registered primary endpoint**
   (gap noted under "Pre-registered evaluation" above), before it picks the
   production configuration. Any answer given now comes after the t0 cells
