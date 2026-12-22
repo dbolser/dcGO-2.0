@@ -944,6 +944,7 @@ def domain_centric_rows(
         "delta_ci_hi": float("nan"),
         "budget": used_budget,
         "n_replicates": 0,
+        "ranking": tdc.RANKING,
     }
     for rung in LADDER:
         pairs = ts.supra_associations(
