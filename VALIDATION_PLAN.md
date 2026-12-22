@@ -16,7 +16,7 @@ engineering cleanup: the code runs; this is about showing the results are
 | **§4 Current component ablation + uncertainty** | ✅ **done (2026-10-05)** — nine current-code configurations, 1,000 paired bootstraps, 200 permutations; rerun with the `replaced_by` input remap + SSF/IEA robustness cells |
 | **§5 Pre-paper method decisions** | 🟡 partly done (2026-08-05) — shrinkage removed, True Path background fixed, BH families split, `--min-support` added; minimum-support *policy* still open |
 | **Untouched evaluation axis** | ✅ **done (2026-08-05)** — mouse, matched 2021→2026 window; performance improves in all 9 cells. Nested human split (205→215→current) in progress |
-| §6 Reproducibility | ⬜ open (#12) |
+| §6 Reproducibility | 🟡 partly done — run manifests (`src/run_manifest.py`) & `REPRODUCIBILITY.md` in place; downstream tool manifests & Zenodo snapshot archive still open |
 
 **Where §2 landed:** with the calibrated **p-score** predictor (default) and a
 leak-free no-knowledge gate, dcGO **beats the CAFA naive baseline on F_max at face
@@ -912,16 +912,21 @@ The committed tables (`validation/dcgo_comparison_*_manual.tsv`) are still
 those of 2026-08-04.
 
 *Rerun of 2026-12-22, trained on all species* (D9; SUPERFAMILY key,
-`manual` evidence, `results/production_2026-12-22/` (git-ignored, on outsee4; SUPERFAMILY cells from commit `40ae888`, Pfam and InterPro from `1551c1a`, which differ only in the matrix's resume check)). Our single-domain associations in the shared
-space rise from 6,632 to 46,356, so the comparison now sets two
-all-species sets side by side (theirs is still 2016). Primary variant:
-theirs 46,789, shared 14,284, precision 0.308, recall 0.305, Jaccard
-0.181. Across the six variants precision runs from 0.308 to 0.403 (FDR <
-0.001, theirs FDR < 0.001). Per aspect: MF 0.358 / recall 0.411, CC 0.347
-/ 0.390, BP 0.281 / 0.259. Supra-domains: architecture precision 0.397,
-association precision 0.289. Precision falls because we now report seven
-times as many associations; the shared count rises fourfold and recall
-fourfold.
+`manual` evidence, `results/production_2026-12-22/` (git-ignored, on outsee4;
+SUPERFAMILY cells from commit `40ae888`, Pfam and InterPro from `1551c1a`,
+which differ only in the matrix's resume check), evaluated against the
+all-species universe of 995,426 proteins and 1,261 shared superfamilies;
+`recomputation_max_relative_deviation = 4.62e-07`). Our single-domain
+associations in the shared space rise from 6,632 to 54,167, so the comparison
+now sets two all-species sets side by side (theirs is still 2016). Primary
+variant: theirs 61,593, shared 16,171, precision 0.299, recall 0.263, Jaccard
+0.162. Across the six variants precision runs from 0.299 to 0.402 (FDR <
+0.001, theirs FDR < 0.001). Per aspect: MF 0.348 / recall 0.374, CC 0.326
+/ 0.358, BP 0.275 / 0.218. Supra-domains: 9,650 observed, 981 shared
+(architecture precision 0.102); over the 964 compared architectures,
+association precision 0.288 / recall 0.188 (7,276 / 25,231). Precision falls
+because we now report roughly eight times as many associations in the shared
+space; the shared count rises nearly fivefold and recall more than threefold.
 
 #### Where the disagreement actually is
 
@@ -1642,7 +1647,7 @@ per association in `validation/temporal_surprise_associations.tsv`.
       associations leave the fewest standing predictions (emergence requires
       that carriers are already nearly all annotated), so the sharp end of the
       ranking cannot be validated this way — `surprise top-25` yields 117
-      predictions against an expected 0.14 hits. A revised score should weigh
+      predictions against an expected 0.09 hits (`117 × 0.0008`). A revised score should weigh
       emergence against how many predictions it leaves outstanding.
 - [ ] **Open: same look-ahead caveat as §2.** Domain architectures come from the
       current `protein2ipr`, so this is annotation-temporal, not prospective.
@@ -1989,7 +1994,9 @@ Taken after the cells of 2026-12-01 had been read; tracked in `TODO.md`.
   as such.
 - **D7, high-throughput evidence codes.** `manual` also excludes HTP, HDA,
   HMP, HGI and HEP. Decision: try both, training with and without them and
-  comparing. This needs a new evidence-filter preset, not yet implemented.
+  comparing. Implemented as `--evidence-filter manual_htp` and run 2026-12-21
+  (`ipr_manual_t0interpro_v3_manual_htp`): no material difference in BP or MF,
+  so `manual` stays the default (`TODO.md`, Phase A item 5).
 - **D8, the tables of 2026-10-07 that current code cannot reproduce.**
   Deprioritised: left as they are, no action.
 
@@ -2105,11 +2112,8 @@ to the pre-registration, and are to be reported as such. Tracked in
 1. ~~§0 pipeline correctness~~ — ✅ done (#15, #17).
 2. ~~§1 (fix the existing comparison)~~ — ✅ done (#14, #15).
 3. ~~§2 (temporal benchmark + baselines) — the core result~~ — ✅ done (#8).
-4. **Method-vs-paper audit + metric hardening — ← next** (not ablation yet):
-   verify against Fang & Gough 2013 (validation approach, optimal-level test),
-   and settle the informative-term / domain-centric evaluation.
-5. §4 (ablation), §3 (original-dcGO comparison), §5–§6 after the yardstick is
-   trusted.
+4. ~~Method-vs-paper audit + metric hardening~~ — ✅ done (2026-10-15 fixes, D1–D9).
+5. ~~§4 (ablation), §3 (original-dcGO comparison)~~ — ✅ done; §5 (score calibration) and §6 (downstream provenance & archive) remain open.
 
 §2 gives a real precision-capable result: on informative terms dcGO beats the
 random null by 4–26× and beats the naive baseline in every aspect. Naive's raw

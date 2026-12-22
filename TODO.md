@@ -550,10 +550,11 @@ implementation.
     332,353 ranked, 29,562 emergent at q ≤ 0.05 (human, 2026-12-01: 6,811
     and 185; the orthology inflation of support, ~2.44×, applies); EC
     unchanged (182 ranked, 3 emergent). Published dcGO (SUPERFAMILY key,
-    primary variant): ours 46,356, theirs 46,789, shared 14,284, precision
-    0.308, recall 0.305 (human-only, 2026-12-01: 6,632 / 3,488, 0.526,
-    0.075). Release `INDEX.md` now names the production directory it was
-    built from (builder label bug fixed 2026-12-22; index rebuilt).
+    all-species universe, primary variant): ours 54,167, theirs 61,593,
+    shared 16,171, precision 0.299, recall 0.263 (human-only, 2026-12-01:
+    6,632 / 3,488, 0.526, 0.075). Release `INDEX.md` now names the production
+    directory it was built from (builder label bug fixed 2026-12-22; index
+    rebuilt).
   - [x] D9 stops at GO (owner, 2026-12-22). The Swiss-Prot layers (EC,
     keyword, subcellular, ligand, cofactor, Rhea, the `DR` vocabularies)
     have all-species annotation but stay human-trained until tested; see
@@ -772,16 +773,14 @@ implementation.
   (and `--enable-relative-inference`) as needing the hierarchy inputs.**
   `--propagate-annotations`, `--paper-model` and `--min-ic` above zero need
   them too (found in review 2026-12-01).
-- [ ] **The production matrix skips a cell whose manifest exists, whatever its
+- [x] **The production matrix skips a cell whose manifest exists, whatever its
   status** (`scripts/run_production_matrix.py`; found in review 2026-12-01).
-  An interrupted run whose manifest still says `running` and whose command
-  matches is counted as done. Require `status == "completed"`, as the t0
-  runbook does.
+  Fixed in PR #104 (`1551c1a`): only manifests with `status == "completed"`
+  are skipped; interrupted/failed cells are re-run.
 - [ ] Merge or close **PR #72** (`agent/manuscript-ontology-update`, 10
   commits) — held for Dan's read since 2026-08-18 — then prune the five stale
   `agent/*` branches and their two worktrees.
-- [ ] Reconcile stale status text. README's counts predate the ontology sprint
-  (the suite is now 963 tests); `RESULTS.md` contains two claims that
+- [ ] Reconcile stale status text. `RESULTS.md` contains two claims that
   `VALIDATION_PLAN.md` §4 flags as wrong (the AUPRC "across the board" claim
   and two "dcGO ÷ random" cells); the pre-August design docs
   (`IMPLEMENTATION_GUIDE.md`, `SUMMARY.md`, `THINKING.md`) are stale relative
@@ -819,7 +818,7 @@ implementation.
 - [x] Package and smoke-test the installed `dcgo` CLI; validate inputs and fail
   explicitly when requested hierarchy support is unavailable.
 - [x] Add run manifests, `CITATION.cff`, CI coverage, end-to-end tests, and
-  committed benchmark artifacts. Current verification: **963 tests pass**.
+  committed benchmark artifacts (suite now at 1,571+ tests).
 - [x] Complete InterPro2GO coverage, the 2021→2026 temporal benchmark,
   uncertainty/permutation analysis, component ablation, mouse validation,
   original-dcGO SSF comparison, and 19-ontology breadth evaluation.

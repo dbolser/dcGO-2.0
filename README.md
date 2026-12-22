@@ -295,11 +295,9 @@ Propagation, being additive, works the other way:
 Two caveats worth knowing:
 
 - **`--enable-relative-inference` works for every ontology with a hierarchy** —
-  all 12 of them (`go`, `ec`, `reactome`, `keyword`, `doid`, `orphanet_doid`,
-  `tcdb`, `merops`, `cazy`, `subcellular`, `ligand`, `cofactor`). The 9 flat
-  cross-reference layers (`disease`, `orphanet`, `unipathway`, `complex`,
-  `drugbank`, `pharos`, `condensate`, `rhea`, `xref`) have no parental
-  background to test against and are rejected with an explicit error.
+  25 of the 35 registered ontologies (`src/ontology_registry.py`). The 10 flat
+  layers have no parental background to test against and are rejected with an
+  explicit error.
 - **The relative inference needs the `--min-ic` floor to be usable.** Terms
   with no parents skip the test and pass on the overall inference alone, so
   the GO roots dominate the output and enabling the layer on its own makes
@@ -383,9 +381,10 @@ by the best sub-combination and by the term's background rate), times a penalty
 for constituents that are really one region annotated by redundant InterPro
 signatures, times a discount for what InterPro2GO already records.
 
-The results quoted here and in SURPRISE_SCORE.md were ranked before the
-supra-domain rule of 2026-11-30 and have not been regenerated; to rank a run
-made before that date, pass `--supra-source all`.
+The human GO examples below are from the original human-only ranking; the
+production rankings were regenerated under the 2026-11-30 supra-domain rule on
+2026-12-01 (human) and 2026-12-22 (all-species GO, D9). To rank a run made
+before 2026-11-30, pass `--supra-source all`.
 
 On the human GO run of that time this puts textbook multi-domain
 architectures on top
@@ -427,7 +426,7 @@ writing `data/interim/protein2ipr_<species>.dat.gz` so subsequent runs are fast.
 | `--uniprot-dat` | `data/raw/uniprot_sprot_dat/uniprot_sprot.dat.gz` | UniProt flat file (every UniProt-native ontology) |
 | `--subcell` | `data/raw/uniprot_subcell/subcell.txt` | Subcellular-location vocabulary (`--ontology subcellular`) |
 | `--chebi-obo` | `data/raw/chebi/chebi_lite.obo` | ChEBI ontology (True Path for `ligand`/`cofactor`) |
-| `--evidence-filter` | `manual` | GO evidence codes: `all`, `manual`, `experimental` |
+| `--evidence-filter` | `manual` | GO evidence codes: `all`, `manual`, `manual_htp`, `experimental` |
 | `--fdr-threshold` | `0.01` | FDR (q-value) significance cutoff. The paper used 0.001 on an all-species universe; 0.01 is kept here because the human-only universe is far smaller |
 | `--min-support` | `0` (no filter) | Drop associations supported by fewer than N proteins. Applied after the FDR correction |
 | `--min-ic` | `0` (no filter) | Reporting floor: drop associations whose term's information content (the exported `ic` column, −log2 of the fraction of the universe annotated to the term) is below this many bits. Applied after the FDR correction; not part of any configuration name |
@@ -512,17 +511,17 @@ Two independent checks live in `validation/` (see
   > is understated (evaluator fix of 2026-10-07; `VALIDATION_PLAN.md` §2
   > correction). Re-scoring is listed in `TODO.md`.
 
-  dcGO beats naive at face value on BP and CC; MF (whose truth is dominated by
-  `protein binding`) flips to dcGO the moment uninformative terms are excluded.
-  On informative terms dcGO beats both baselines in every aspect, staying
-  1.3–25× above the random-domain null. See VALIDATION_PLAN.md §2.
+  dcGO beats naive at face value on BP; MF (whose truth is dominated by
+  `protein binding`) and CC flip to dcGO on informative terms (IC ≥ 2), where
+  dcGO beats both baselines in every aspect (1.4–22× above the random-domain
+  null after the 2026-10-07 sweep fix). See VALIDATION_PLAN.md §2.
 
 ---
 
 ## Development
 
 ```bash
-# Tests (525 tests, ~8 s)
+# Tests (1,571+ tests, ~1.5 min)
 uv run pytest
 
 # Lint + format (the same set CI checks)
@@ -596,9 +595,10 @@ See [FUTURE_WORK.md](FUTURE_WORK.md) and [TODO.md](TODO.md). In brief:
 
 - Only pre-computed InterPro annotations are consumed; no local domain scanning.
 - The True Path Rule is **opt-in**, not part of the default run.
-- Validation covers InterPro2GO coverage (§1) and a temporal CAFA-style benchmark
-  (§2, above); still open are the ablation study (§4), per-protein score
-  calibration (§5), and a comparison to the original dcGO results (§3). See
+- Validation covers InterPro2GO coverage (§1), the temporal CAFA-style
+  benchmark (§2), comparison to the published dcGO (§3), and component ablation
+  with bootstrap CIs and a permutation null (§4); still open are per-protein
+  score calibration (§5) and downstream provenance/archiving (§6). See
   [VALIDATION_PLAN.md](VALIDATION_PLAN.md).
 
 ---
