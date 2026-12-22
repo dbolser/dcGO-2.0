@@ -552,8 +552,8 @@ implementation.
     unchanged (182 ranked, 3 emergent). Published dcGO (SUPERFAMILY key,
     primary variant): ours 46,356, theirs 46,789, shared 14,284, precision
     0.308, recall 0.305 (human-only, 2026-12-01: 6,632 / 3,488, 0.526,
-    0.075). Release `INDEX.md` still names its source as
-    `results/production/` (builder label bug, open).
+    0.075). Release `INDEX.md` now names the production directory it was
+    built from (builder label bug fixed 2026-12-22; index rebuilt).
   - [x] D9 stops at GO (owner, 2026-12-22). The Swiss-Prot layers (EC,
     keyword, subcellular, ligand, cofactor, Rhea, the `DR` vocabularies)
     have all-species annotation but stay human-trained until tested; see
