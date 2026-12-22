@@ -1642,10 +1642,14 @@ per association in `validation/temporal_surprise_associations.tsv`.
       *Decided 2026-11-30 (D3 below): the no-flag default stays as it is and is
       named `overall-test`; the paper's three stages are selected together by
       `--paper-model`. Both are rungs of the §4 ablation (`supra` and `full`).*
-- [ ] **Species scope.** Human-only reduces statistical power. State this as a
+- [x] **Species scope.** Human-only reduces statistical power. State this as a
       deliberate scope choice, or extend to a multi-species run for the paper.
       *2026-12-21 (D6, end of §5): the production configuration is to be
-      chosen from a t0 ablation cell trained on all species, not yet run.*
+      chosen from a t0 ablation cell trained on all species.* *Done
+      2026-12-22 (D6 outcome and D9, end of §5): the all-species t0 cell was
+      run and rescored (`…_v4_allspecies`); GO production now trains on all
+      species (`go_allspecies_*`), human-only GO is kept as `go_human_*`,
+      and the other layers keep their own species.*
 - [ ] **Significance vs. effect size.** The human run does ~1.7 B domain×GO tests
       and keeps 165,823 at FDR<0.01 — many on thin evidence (low `n_observations`).
       Decide and document a minimum-evidence / effect-size floor
@@ -2005,12 +2009,29 @@ to the pre-registration, and are to be reported as such. Tracked in
   identical to `…_v3_allspecies`: `supra` − `single` BP −0.004 [−0.012,
   0.005], MF 0.001 [−0.010, 0.012]; `supra_input` − `supra` BP −0.005
   [−0.021, 0.005], MF 0.004 [−0.008, 0.016]; `full` − `single` BP −0.017
-  [−0.040, 0.007], MF −0.068 [−0.105, −0.032]. The rule therefore picks
-  `overall-test`, the simplest of the tied best rungs. Supra-domains are
-  kept because they are the point of the method; they change nothing
-  measurable on either endpoint here. The default configuration stays
-  `overall-test`; `paper-model` stays an option, now significantly worse
-  on both endpoints in the all-species cell. The human cell is unchanged
+  [−0.040, 0.007], MF −0.068 [−0.105, −0.032]. The single-domain part of
+  the primary endpoint ties three rungs, `single`, `supra` and
+  `supra_output` (0.157, 271 hits each), and the secondary endpoint does not
+  separate them (`supra_output` − `supra` is exactly 0). The rule alone
+  would pick the simplest of them, `single`. The primary endpoint also has
+  a supra-domain part: temporal enrichment, how many times more often a
+  rung's supra-domain associations were later curated on carriers
+  unannotated at t0 than the terms' own base rate. It is measured only for
+  rungs with supra-domains: `supra` 18.5× [16.4, 20.7] on 138,999
+  associations, `supra_relative` 17.7× [16.2, 19.4], `supra_input_relative`
+  10.1× [9.8, 10.4], `supra_output` 4.15× [4.09, 4.22] and `full`
+  (`paper-model`) 4.01× [3.93, 4.08]. No paired interval is computed for
+  it, and it still pools every association of a propagated file, ancestor
+  rows included (687,477 for `supra_output`), so its low value for the
+  output-propagation rungs is partly the ancestor rows the single-domain
+  scorer now leaves out. It shows that `supra`'s supra-domain associations
+  predict later curation well; it does not decide between `single` and
+  `supra`. The owner kept supra-domains, so the configuration chosen is
+  `overall-test` (rung `supra`); that choice is the owner's, not the
+  rule's, and post hoc like the rest. The default configuration stays
+  `overall-test`; `paper-model` stays an option, significantly worse than
+  `overall-test` on the single-domain primary endpoint and worse than
+  `single` on MF F_max in the all-species cell. The human cell is unchanged
   and inconclusive: its highest point estimate (input propagation plus the
   relative test, 0.105 [0.023, 0.219]) is contradicted by the secondary
   endpoint (adding the relative test to input propagation: BP −0.026
@@ -2019,13 +2040,24 @@ to the pre-registration, and are to be reported as such. Tracked in
   primary endpoint (`TODO.md`) were not settled first; the rule was applied
   with the budget and the pooled aspects as implemented.
 - **D9, training species for GO.** GO production trains on all species by
-  default; human-only stays available. Evidence (v4 against v4_allspecies):
-  `overall-test` F_max at IC ≥ 2 BP 0.159 → 0.202, MF 0.301 → 0.332, CC
-  0.142 → 0.206, and 72.5% [66.4, 78.3] against 17.2% [12.4, 22.8] of the
-  InterPro2GO pairs curators added later recovered. All species gives the
-  higher F_max at IC ≥ 2 in 25 of 27 rung × aspect comparisons; the two
-  exceptions are MF with input propagation plus the relative test (0.270
-  → 0.263). Caveats that stay with it (`MULTISPECIES_BACKGROUND.md`):
+  default; human-only stays available. Evidence (v4 against v4_allspecies,
+  the same evaluation and proteins; each cell's own bootstrap interval, no
+  paired test across the two cells has been run). At the same budget of
+  3,937 single-domain associations, `overall-test` precision (the share of
+  predictions on domains that later gained an InterPro2GO pair that are
+  pairs curators added) is 0.157 [0.111, 0.211] against 0.084 [0.036,
+  0.143], and recall at the budget (the share of the 2,054 added pairs
+  predicted) 0.132 [0.086, 0.182] against 0.045 [0.018, 0.075]. Over all
+  its predictions all species recovers 72.5% of the added pairs against
+  17.2%, but from 970,929 predicted pairs against 123,526, and its
+  precision over all predictions falls from 0.084 to 0.049; that
+  comparison mixes the gain with the volume. Protein-level F_max at IC ≥ 2
+  (point estimates): BP 0.159 [0.133, 0.195] → 0.202 [0.171, 0.236], MF
+  0.301 [0.249, 0.366] → 0.332 [0.284, 0.391], CC 0.142 [0.111, 0.175] →
+  0.206 [0.178, 0.240]; the point estimate is higher with all species in
+  25 of 27 rung × aspect comparisons, the two exceptions being MF with
+  input propagation plus the relative test (`supra_input_relative` and
+  `full`, 0.270 → 0.263). Caveats that stay with it (`MULTISPECIES_BACKGROUND.md`):
   runtime in minutes rather than seconds, support inflated about 2.44× by
   orthology, and 75.8% projected annotation in the all-species `manual`
   universe. Applied to GO only: the production matrix trains GO on all

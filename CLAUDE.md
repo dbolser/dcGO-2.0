@@ -301,8 +301,11 @@ unchanged and 333,478 are supra-domain (14,541,186 before)
   On these human-only cells the pre-registered decision rule picks no
   configuration (rescored 2026-12-22 as `ipr_manual_t0interpro_v4`: still
   inconclusive). On the t0 cell trained on all species
-  (`ipr_manual_t0interpro_v4_allspecies`) it picks `overall-test`
-  (decision D6, 2026-12-22). Both the choice to look at all species and the
+  (`ipr_manual_t0interpro_v4_allspecies`) it ties `single`, `supra`
+  (`overall-test`) and `supra_output` on the single-domain endpoint, and
+  F_max does not separate them; the owner kept supra-domains, whose
+  associations predict later curation 18.5× [16.4, 20.7] the terms' base
+  rate, so `overall-test` was chosen (decision D6, 2026-12-22). Both the choice to look at all species and the
   scorer fix of 2026-12-22 came after results were read, so the choice is
   post hoc. See `VALIDATION_PLAN.md` §5.
 - **The default run is not the paper's model, by decision (2026-11-30).** The
@@ -437,11 +440,15 @@ unchanged and 333,478 are supra-domain (14,541,186 before)
   species); model-organism layers train on their organism. Runtime is
   minutes, not seconds (150.8 s `overall-test`, 813 s `paper-model` in the
   2026-12-01 manifests). Evidence, t0 cells v4 against v4_allspecies (same
-  evaluation): `overall-test` protein-level F_max at IC ≥ 2 BP 0.159 →
-  0.202, MF 0.301 → 0.332, CC 0.142 → 0.206, and 72.5% against 17.2% of the
-  InterPro2GO pairs curators added later recovered; all species is higher in
-  25 of 27 rung × aspect comparisons at IC ≥ 2 (the two exceptions are MF
-  with input propagation plus the relative test). See
+  evaluation): at the same budget of 3,937 single-domain associations,
+  `overall-test` precision against the InterPro2GO pairs curators added
+  later is 0.157 [0.111, 0.211] against 0.084 [0.036, 0.143], and recall
+  0.132 against 0.045 (unbudgeted recall, 72.5% against 17.2%, comes from
+  970,929 predicted pairs against 123,526, at lower precision, 0.049
+  against 0.084). Protein-level F_max at IC ≥ 2, point estimates with no
+  paired test across the cells: BP 0.159 → 0.202, MF 0.301 → 0.332, CC
+  0.142 → 0.206; higher in 25 of 27 rung × aspect comparisons (the two
+  exceptions are MF with input propagation plus the relative test). See
   `MULTISPECIES_BACKGROUND.md`. `--species allspecies` runs a
   1,464,355-protein (1,446,274 in the production manifests of 2026-10-15
   and 2026-12-01),
