@@ -350,6 +350,15 @@ def test_a_propagated_file_needs_its_matching_significant_table(tmp_path):
         tdc.load_rung("r", propagated)
 
 
+def test_a_renamed_propagated_file_is_refused(tmp_path):
+    # Its significant table cannot be found by name, so its direct rows could
+    # only be ranked on the merged values, which RANKING does not describe.
+    renamed = tmp_path / "full.tsv"
+    renamed.write_text(PROPAGATED)
+    with pytest.raises(ValueError, match="ancestor"):
+        tdc.load_rung("r", renamed)
+
+
 # --------------------------------------------------------------------------- #
 # ablation_pr_decomposition fixed-operating-point columns                      #
 # --------------------------------------------------------------------------- #
