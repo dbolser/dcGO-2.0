@@ -613,6 +613,8 @@ def test_a_cell_ranked_this_way_is_rescored_in_place(tmp_path):
         [f"--eval-arg=--output-dir={COMMITTED_EVAL_DIR}"],
         ["--eval-arg=--run-dir", "--eval-arg=elsewhere"],
         ["--eval-arg=--out", "--eval-arg=elsewhere"],  # an argparse abbreviation
+        [f"--eval-arg=--match-cell={COMMITTED_EVAL_DIR}"],  # checked only up top
+        ["--eval-arg=--match", f"--eval-arg={COMMITTED_EVAL_DIR}"],
     ],
 )
 def test_eval_args_cannot_move_the_directories(override, capsys):

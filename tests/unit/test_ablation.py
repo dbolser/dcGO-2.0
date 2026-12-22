@@ -927,6 +927,12 @@ class TestMatchCell:
     def test_no_table_no_budget(self, tmp_path):
         assert ab.match_cell_budget(self._cell(tmp_path, [])) is None
 
+    def test_no_table_is_refused_when_the_budget_is_needed(self, tmp_path):
+        # Scoring the endpoint with no budget given would fall back to this
+        # cell's own smallest rung, not the equal-budget comparison.
+        with pytest.raises(ValueError, match="no ablation_domain_centric.tsv"):
+            ab.match_cell_budget(self._cell(tmp_path, []), required=True)
+
     def test_two_budgets_are_refused(self, tmp_path):
         cell = self._cell(tmp_path, [], budgets=[3937, 4024])
         with pytest.raises(ValueError, match="not one"):

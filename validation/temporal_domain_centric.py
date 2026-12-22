@@ -391,6 +391,15 @@ def load_rung(
     own = own_test_table(path)
     if own is not None:
         rows = with_own_test_values(rows, own)
+    elif not all(row.direct for row in rows):
+        # Ancestor rows mean a propagated file, whose direct rows carry merged
+        # values; without its significant table they cannot be ranked on their
+        # own test, which RANKING records.
+        raise ValueError(
+            f"{path} has propagated (ancestor) rows but is not named "
+            "*_annotations_propagated.tsv, so its significant table cannot be "
+            "found to rank its direct rows on their own test"
+        )
     if remap is not None:
         rows = pool_rows(row._replace(term=remap(row.term)) for row in rows)
     n_unmapped = 0

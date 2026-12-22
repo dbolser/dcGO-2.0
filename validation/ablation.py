@@ -1389,12 +1389,24 @@ def match_cell_problems(
     return problems, unchecked
 
 
-def match_cell_budget(cell: Path) -> int | None:
+def match_cell_budget(cell: Path, required: bool = False) -> int | None:
     """The fixed budget of ``cell``'s ``precision_at_budget`` rows (``None``:
     the cell has no domain-centric table). One value, ranked as
-    :data:`temporal_domain_centric.RANKING`, or a ``ValueError``."""
+    :data:`temporal_domain_centric.RANKING`, or a ``ValueError``.
+
+    ``required``: the endpoint is scored and no budget was given, so without
+    the cell's budget it would fall back to this cell's own smallest rung,
+    which is not the equal-budget comparison --match-cell asks for. A missing
+    table is then a ``ValueError`` too.
+    """
     table = cell / "ablation_domain_centric.tsv"
     if not table.exists():
+        if required:
+            raise ValueError(
+                f"{cell} has no ablation_domain_centric.tsv to take the fixed "
+                "budget from (score it with the InterPro2GO endpoint first, or "
+                "give --domain-centric-budget)"
+            )
         return None
     rows = _read_tsv(table)
     # A cell ranked another way may have counted its budget another way (the
@@ -1455,7 +1467,10 @@ def main() -> int:  # pragma: no cover - I/O wiring
                 f"side only): {', '.join(unchecked)}"
             )
         try:
-            cell_budget = match_cell_budget(args.match_cell)
+            cell_budget = match_cell_budget(
+                args.match_cell,
+                required=budget is None and args.interpro2go_t0 is not None,
+            )
         except ValueError as problem:
             problems.append(f"--match-cell {problem}")
             cell_budget = None

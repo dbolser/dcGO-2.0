@@ -193,7 +193,7 @@ EVAL_DIR = Path("validation/ablation_cells/ipr_manual_t0interpro_v4")
 #: ``validation/ablation.py`` options this script sets itself. ``--eval-arg``
 #: may not name them: the directory checks and the manifest copy below go by
 #: this script's own ``--run-dir``/``--eval-dir``.
-OWNED_EVAL_FLAGS = ("--run-dir", "--output-dir")
+OWNED_EVAL_FLAGS = ("--run-dir", "--output-dir", "--match-cell")
 #: The pipeline option ``--fdr-threshold`` here sets in every rung command.
 FDR_FLAG = "--fdr-threshold"
 RUNGS = (
@@ -802,8 +802,8 @@ def main(argv: list[str] | None = None) -> int:
         # Any prefix argparse would resolve to one of the owned options.
         if len(flag) > 2 and any(owned.startswith(flag) for owned in OWNED_EVAL_FLAGS):
             parser.error(
-                f"--eval-arg may not set {flag}: use this script's --run-dir "
-                "and --eval-dir"
+                f"--eval-arg may not set {flag}: use this script's --run-dir, "
+                "--eval-dir and --match-cell, which are checked before training"
             )
 
     if args.training_subset is not None and args.species == DEFAULT_SPECIES:
