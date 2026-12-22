@@ -477,9 +477,10 @@ implementation.
   **Rescored and decided 2026-12-22 (D6 outcome; post hoc).** Cells
   `validation/ablation_cells/ipr_manual_t0interpro_v4` and
   `…_v4_allspecies` (the v3 rungs, not retrained; budget 3,937 taken from
-  v4). Primary endpoint, precision at the budget (of each rung's top 3,937
-  direct single-domain associations, those on domains that later gained an
-  InterPro2GO pair, the share that are pairs curators added), all species:
+  v4). Primary endpoint, precision at the budget (each rung's top 3,937
+  direct single-domain associations, extended to their GO ancestors and
+  deduplicated; of those pairs on domains that later gained an InterPro2GO
+  pair, the share that are pairs curators added), all species:
   `overall-test` (rung `supra`; `single` and `supra_output` identical by
   construction) 0.157 [0.111, 0.211], 271 hits; input propagation 0.153
   [0.097, 0.215]; relative test 0.102 [0.060, 0.155]; input propagation

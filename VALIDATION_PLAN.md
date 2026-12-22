@@ -1994,9 +1994,10 @@ to the pre-registration, and are to be reported as such. Tracked in
   `validation/ablation_cells/ipr_manual_t0interpro_v4` (human) and
   `…_v4_allspecies` (all species; budget 3,937 taken from v4; the
   evaluation is identical, only the training universe differs). The
-  primary endpoint is precision at the budget: of each rung's top 3,937
-  direct single-domain associations, those on domains that later gained an
-  InterPro2GO pair, the share that are pairs curators added. All species:
+  primary endpoint is precision at the budget: each rung's top 3,937
+  direct single-domain associations are extended to their GO ancestors and
+  deduplicated, and of those pairs on domains that later gained an
+  InterPro2GO pair, it is the share that are pairs curators added. All species:
 
   | rung (configuration) | precision at the budget | − `supra_input_relative` |
   |---|---|---|
