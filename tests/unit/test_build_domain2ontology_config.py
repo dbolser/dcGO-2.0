@@ -92,7 +92,7 @@ def test_the_index_names_the_production_directory_it_was_built_from(
     assert "`results/production/`" not in index
     output = shlex.quote(tmp_path.as_posix())
     assert (
-        f"--production-dir results/production_2026-12-22 --output-dir {output}`"
+        f"--production-dir=results/production_2026-12-22 --output-dir={output}`"
         in index
     )
 
@@ -102,4 +102,12 @@ def test_the_regenerate_command_quotes_a_directory_with_a_space(
 ) -> None:
     build.write_index([], tmp_path, set(), Path("my runs/production"))
     index = (tmp_path / "INDEX.md").read_text(encoding="utf-8")
-    assert "--production-dir 'my runs/production'" in index
+    assert "--production-dir='my runs/production'" in index
+
+
+def test_the_regenerate_command_keeps_a_directory_starting_with_a_hyphen(
+    build, tmp_path: Path
+) -> None:
+    build.write_index([], tmp_path, set(), Path("-runs"))
+    index = (tmp_path / "INDEX.md").read_text(encoding="utf-8")
+    assert "--production-dir=-runs" in index

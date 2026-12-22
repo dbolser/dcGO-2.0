@@ -845,9 +845,9 @@ def write_index(
     commit_note = ", ".join(sorted(c for c in commits if c)) or "unknown"
     regenerate = "uv run python scripts/build_domain2ontology.py"
     if production_dir != Path("results/production"):
-        regenerate += f" --production-dir {shlex.quote(production_dir.as_posix())}"
+        regenerate += f" --production-dir={shlex.quote(production_dir.as_posix())}"
     if output_dir != Path("results/final"):
-        regenerate += f" --output-dir {shlex.quote(output_dir.as_posix())}"
+        regenerate += f" --output-dir={shlex.quote(output_dir.as_posix())}"
     lines = [
         "# Domain→ontology mapping release",
         "",
