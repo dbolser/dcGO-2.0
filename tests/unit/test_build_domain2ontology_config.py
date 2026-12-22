@@ -9,6 +9,7 @@ if it ran the ``paper-model`` configuration (all three hierarchy stages), and
 from __future__ import annotations
 
 import importlib.util
+import shlex
 import sys
 from pathlib import Path
 
@@ -89,7 +90,16 @@ def test_the_index_names_the_production_directory_it_was_built_from(
     index = (tmp_path / "INDEX.md").read_text(encoding="utf-8")
     assert "`results/production_2026-12-22/`" in index
     assert "`results/production/`" not in index
+    output = shlex.quote(tmp_path.as_posix())
     assert (
-        f"--production-dir results/production_2026-12-22 --output-dir {tmp_path}`"
+        f"--production-dir results/production_2026-12-22 --output-dir {output}`"
         in index
     )
+
+
+def test_the_regenerate_command_quotes_a_directory_with_a_space(
+    build, tmp_path: Path
+) -> None:
+    build.write_index([], tmp_path, set(), Path("my runs/production"))
+    index = (tmp_path / "INDEX.md").read_text(encoding="utf-8")
+    assert "--production-dir 'my runs/production'" in index

@@ -66,6 +66,7 @@ import html
 import io
 import json
 import re
+import shlex
 import sys
 import zipfile
 from collections.abc import Callable, Iterable, Iterator
@@ -844,14 +845,14 @@ def write_index(
     commit_note = ", ".join(sorted(c for c in commits if c)) or "unknown"
     regenerate = "uv run python scripts/build_domain2ontology.py"
     if production_dir != Path("results/production"):
-        regenerate += f" --production-dir {production_dir}"
+        regenerate += f" --production-dir {shlex.quote(production_dir.as_posix())}"
     if output_dir != Path("results/final"):
-        regenerate += f" --output-dir {output_dir}"
+        regenerate += f" --output-dir {shlex.quote(output_dir.as_posix())}"
     lines = [
         "# Domain→ontology mapping release",
         "",
         f"Annotated significant domain→term associations for {len(results)}",
-        f"cells of the production matrix (`{production_dir}/`, git",
+        f"cells of the production matrix (`{production_dir.as_posix()}/`, git",
         f"`{commit_note}`). Built by `scripts/build_domain2ontology.py`; the",
         "`sha256` column pins each cell's source association file via its run",
         "manifest. Term/domain id→name companion tables are in `names/`.",
