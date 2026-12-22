@@ -1591,7 +1591,9 @@ like for like.
   as before; SUPERFAMILY BP −0.009 [−0.036, 0.013], MF −0.020 [−0.069,
   0.013], neither excluding zero.
 
-The decision these cells feed is in §5, "Owner's decisions of 2026-12-21".
+The decision these cells feed is in §5, "Owner's decisions of 2026-12-21";
+its outcome, from the cells rescored as `…_v4` and `…_v4_allspecies`, is in
+"Owner's decisions of 2026-12-22".
 
 ## 5. Decisions to settle before writing the paper
 
@@ -1974,6 +1976,63 @@ Taken after the cells of 2026-12-01 had been read; tracked in `TODO.md`.
   comparing. This needs a new evidence-filter preset, not yet implemented.
 - **D8, the tables of 2026-10-07 that current code cannot reproduce.**
   Deprioritised: left as they are, no action.
+
+### Owner's decisions of 2026-12-22
+
+Taken after the all-species t0 cell had been read and the primary-endpoint
+scorer fixed (#102: direct rows ranked on their own test, by q and then
+h-score; the budget counted on direct rows). Both are post hoc with respect
+to the pre-registration, and are to be reported as such. Tracked in
+`TODO.md`.
+
+- **D6 outcome, production configuration: `overall-test`.** Both t0 cells
+  were rescored without retraining:
+  `validation/ablation_cells/ipr_manual_t0interpro_v4` (human) and
+  `…_v4_allspecies` (all species; budget 3,937 taken from v4; the
+  evaluation is identical, only the training universe differs). The
+  primary endpoint is precision at the budget: of each rung's top 3,937
+  direct single-domain associations, those on domains that later gained an
+  InterPro2GO pair, the share that are pairs curators added. All species:
+
+  | rung (configuration) | precision at the budget | − `supra_input_relative` |
+  |---|---|---|
+  | `supra` (`overall-test`; `single`, `supra_output` identical) | 0.157 [0.111, 0.211], 271 hits | +0.068 [+0.007, +0.124] |
+  | `supra_input` (input propagation) | 0.153 [0.097, 0.215] | +0.063 [−0.002, +0.127] |
+  | `supra_relative` (relative test) | 0.102 [0.060, 0.155] | +0.013 [−0.031, +0.054] |
+  | `supra_input_relative`, `full` (`paper-model`) | 0.090 [0.045, 0.148] | reference |
+
+  The secondary endpoint (F_max at IC ≥ 2, paired over proteins) is
+  identical to `…_v3_allspecies`: `supra` − `single` BP −0.004 [−0.012,
+  0.005], MF 0.001 [−0.010, 0.012]; `supra_input` − `supra` BP −0.005
+  [−0.021, 0.005], MF 0.004 [−0.008, 0.016]; `full` − `single` BP −0.017
+  [−0.040, 0.007], MF −0.068 [−0.105, −0.032]. The rule therefore picks
+  `overall-test`, the simplest of the tied best rungs. Supra-domains are
+  kept because they are the point of the method; they change nothing
+  measurable on either endpoint here. The default configuration stays
+  `overall-test`; `paper-model` stays an option, now significantly worse
+  on both endpoints in the all-species cell. The human cell is unchanged
+  and inconclusive: its highest point estimate (input propagation plus the
+  relative test, 0.105 [0.023, 0.219]) is contradicted by the secondary
+  endpoint (adding the relative test to input propagation: BP −0.026
+  [−0.047, −0.007], MF −0.045 [−0.079, −0.014]), and no rung differs
+  significantly from it on the primary endpoint. The two open rules of the
+  primary endpoint (`TODO.md`) were not settled first; the rule was applied
+  with the budget and the pooled aspects as implemented.
+- **D9, training species for GO.** GO production trains on all species by
+  default; human-only stays available. Evidence (v4 against v4_allspecies):
+  `overall-test` F_max at IC ≥ 2 BP 0.159 → 0.202, MF 0.301 → 0.332, CC
+  0.142 → 0.206, and 72.5% [66.4, 78.3] against 17.2% [12.4, 22.8] of the
+  InterPro2GO pairs curators added later recovered. All species gives the
+  higher F_max at IC ≥ 2 in 25 of 27 rung × aspect comparisons; the two
+  exceptions are MF with input propagation plus the relative test (0.270
+  → 0.263). Caveats that stay with it (`MULTISPECIES_BACKGROUND.md`):
+  runtime in minutes rather than seconds, support inflated about 2.44× by
+  orthology, and 75.8% projected annotation in the all-species `manual`
+  universe. Applied to GO only: the production matrix trains GO on all
+  species (`go_allspecies_*`, human-only `go_human_*`), while
+  `run_dcgo_human.py --species` still defaults to `human` and every other
+  layer keeps its own species. The Swiss-Prot layers also have all-species
+  annotation, but no held-out test covers them trained on all species.
 
 ---
 

@@ -135,7 +135,10 @@ uv run python run_dcgo_human.py --supra-source all --supra-duplicates keep
 
 # How the names map to older ones. Production matrix cells
 # (scripts/run_production_matrix.py): <layer>_baseline = overall-test;
-# <layer>_paperparity = paper-model + --min-ic 1. Ablation rungs
+# <layer>_paperparity = paper-model + --min-ic 1. A layer's training species is
+# in the cell name unless it is human: GO trains on all species
+# (go_allspecies_*; human-only GO is go_human_*, decision D9 of 2026-12-22),
+# the model-organism layers on their own organism. Ablation rungs
 # (validation/ablation.py): supra = overall-test (single = the same with
 # --disable-supra-domains); full = paper-model; the other six are custom.
 
@@ -296,8 +299,12 @@ unchanged and 333,478 are supra-domain (14,541,186 before)
   F_max significantly and the relative test added to input propagation still
   lowers it (InterPro key, intervals excluding zero).
   On these human-only cells the pre-registered decision rule picks no
-  configuration; decided 2026-12-21 to choose from a t0 cell trained on all
-  species instead (post hoc; `TODO.md` P0).
+  configuration (rescored 2026-12-22 as `ipr_manual_t0interpro_v4`: still
+  inconclusive). On the t0 cell trained on all species
+  (`ipr_manual_t0interpro_v4_allspecies`) it picks `overall-test`
+  (decision D6, 2026-12-22). Both the choice to look at all species and the
+  scorer fix of 2026-12-22 came after results were read, so the choice is
+  post hoc. See `VALIDATION_PLAN.md` §5.
 - **The default run is not the paper's model, by decision (2026-11-30).** The
   no-flag run is the `overall-test` configuration: the overall Fisher test
   alone. The paper's model is the `paper-model` configuration, selected by
@@ -308,7 +315,14 @@ unchanged and 333,478 are supra-domain (14,541,186 before)
   supports keeping 0.01: at 1e-3 the `overall-test` rung recovers fewer of
   the newly added InterPro2GO pairs (recall 0.132 against 0.172) and its
   F_max is unchanged within the bootstrap interval. `overall-test` stays the
-  default until the all-species t0 cell is run (decision of 2026-12-21).
+  default (D6, 2026-12-22, post hoc): on the all-species t0 cell it has the
+  highest temporal precision at the fixed budget (of its top 3,937
+  single-domain associations, those on domains that later gained an
+  InterPro2GO pair, the share that are pairs curators added: 0.157 [0.111,
+  0.211]), above `paper-model` by +0.068 [+0.007, +0.124]; `paper-model` is
+  also below the `single` rung on protein-level MF F_max at IC ≥ 2 (−0.068
+  [−0.105, −0.032]).
+  `paper-model` stays available.
 - True Path Rule is opt-in (`--enable-true-path`), not part of the default run;
   it errors out for ontologies with no hierarchy instead of silently
   skipping. **It is propagation and nothing else.** The parental-background
@@ -413,7 +427,21 @@ unchanged and 333,478 are supra-domain (14,541,186 before)
   baseline on informative terms — but **loses to naive on AUPRC** at IC≥0 in all
   aspects. Still open: score calibration (§5), an untouched evaluation interval.
   See `VALIDATION_PLAN.md`.
-- **The background is human-only by default, and widening it helps** — see
+- **GO production trains on all species (D9, 2026-12-22); everything else
+  keeps its own species.** `run_dcgo_human.py --species` still defaults to
+  `human` for every ontology; the production matrix passes `--species
+  allspecies` for GO (cells `go_allspecies_*`, release tables
+  `domain2-go_allspecies_*`) and keeps human-only GO as `go_human_*`. The
+  UniProt, disease, HPO and other human layers stay human (Swiss-Prot is
+  all-species, but no held-out test covers those layers trained on all
+  species); model-organism layers train on their organism. Runtime is
+  minutes, not seconds (150.8 s `overall-test`, 813 s `paper-model` in the
+  2026-12-01 manifests). Evidence, t0 cells v4 against v4_allspecies (same
+  evaluation): `overall-test` protein-level F_max at IC ≥ 2 BP 0.159 →
+  0.202, MF 0.301 → 0.332, CC 0.142 → 0.206, and 72.5% against 17.2% of the
+  InterPro2GO pairs curators added later recovered; all species is higher in
+  25 of 27 rung × aspect comparisons at IC ≥ 2 (the two exceptions are MF
+  with input propagation plus the relative test). See
   `MULTISPECIES_BACKGROUND.md`. `--species allspecies` runs a
   1,464,355-protein (1,446,274 in the production manifests of 2026-10-15
   and 2026-12-01),
