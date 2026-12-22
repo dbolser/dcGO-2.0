@@ -36,6 +36,13 @@
 >   table below. The top of the GO
 >   ranking is now led by SPRY + Ig V-set, SAM + fibronectin type III and
 >   SH2 + kinase catalytic, not by the rows in the table below.
+> - *Production rerun of 2026-12-22, GO trained on all species* (D9;
+>   `results/production_2026-12-22/surprise/go_allspecies_baseline_surprise.tsv`,
+>   on outsee4). 332,353 ranked, 29,562 emergent at q ≤ 0.05, against 6,811
+>   and 185 on human-only GO. Support is inflated ~2.44× by orthology in the
+>   all-species universe (`MULTISPECIES_BACKGROUND.md`), so these counts are
+>   not comparable with the human ones. EC is unchanged (182 ranked, 3
+>   emergent).
 > - *A consequence to keep in mind.* A combination is now counted only on
 >   proteins where every constituent is Pfam-matched, while each constituent's
 >   own rate is still taken over every protein carrying the entry. The

@@ -537,17 +537,23 @@ implementation.
   commands as the cells on disk, so reused), human-only GO is
   `go_human_*`, and the experimental-evidence cells moved to all species
   (`go_allspecies_experimental_*`). Still owed:
-  - [ ] run the four new GO cells per domain key (`go_human_*`: seconds;
-    `go_allspecies_experimental_*`: minutes). In an existing root such as
-    `results/production_2026-12-01/<key>/`, first move out `go_baseline`,
-    `go_paperparity` and `go_experimental_*`: the release builder refuses a
-    production directory holding cells the matrix no longer makes;
-  - [ ] rebuild the release tables (`scripts/build_domain2ontology.py`) into
-    a clean directory, so no `domain2-go_baseline` (human) table is left
-    beside the new ones;
-  - [ ] rerun the GO surprise ranking on `go_allspecies_baseline` with
-    `--species allspecies` (the 2026-12-01 chain ranked `go_baseline`) and
-    the published-dcGO comparison on `ssf/go_allspecies_baseline`;
+  - [x] **Done 2026-12-22**: the full matrix (63 cells per domain key, 0
+    failed), the GO surprise ranking on the all-species cell, the
+    published-dcGO comparison on `ssf/go_allspecies_baseline` and the
+    release tables (63 cells, built into a clean `final/`), all in
+    `results/production_2026-12-22/` (git-ignored, on outsee4; SUPERFAMILY cells from commit `40ae888`, Pfam and InterPro from `1551c1a`, which differ only in the matrix's resume check). Two cells were killed by systemd-oomd mid-run and rerun
+    (`ssf/` and `pfam/go_allspecies_paperparity`; the matrix now reruns a
+    cell whose manifest is not `completed`, PR #104). InterPro key, all
+    species: `overall-test` 866,124 significant associations over
+    1,446,274 proteins (93 s), `paper-model` 1,645,504 (526 s); human-only
+    `go_human_baseline` 51,274 (18,867 proteins). GO surprise ranking:
+    332,353 ranked, 29,562 emergent at q ≤ 0.05 (human, 2026-12-01: 6,811
+    and 185; the orthology inflation of support, ~2.44×, applies); EC
+    unchanged (182 ranked, 3 emergent). Published dcGO (SUPERFAMILY key,
+    primary variant): ours 46,356, theirs 46,789, shared 14,284, precision
+    0.308, recall 0.305 (human-only, 2026-12-01: 6,632 / 3,488, 0.526,
+    0.075). Release `INDEX.md` still names its source as
+    `results/production/` (builder label bug, open).
   - [x] D9 stops at GO (owner, 2026-12-22). The Swiss-Prot layers (EC,
     keyword, subcellular, ligand, cofactor, Rhea, the `DR` vocabularies)
     have all-species annotation but stay human-trained until tested; see

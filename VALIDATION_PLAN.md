@@ -911,6 +911,18 @@ quoted above. Per aspect (primary variant): CC 0.611, MF 0.531, BP 0.487.
 The committed tables (`validation/dcgo_comparison_*_manual.tsv`) are still
 those of 2026-08-04.
 
+*Rerun of 2026-12-22, trained on all species* (D9; SUPERFAMILY key,
+`manual` evidence, `results/production_2026-12-22/` (git-ignored, on outsee4; SUPERFAMILY cells from commit `40ae888`, Pfam and InterPro from `1551c1a`, which differ only in the matrix's resume check)). Our single-domain associations in the shared
+space rise from 6,632 to 46,356, so the comparison now sets two
+all-species sets side by side (theirs is still 2016). Primary variant:
+theirs 46,789, shared 14,284, precision 0.308, recall 0.305, Jaccard
+0.181. Across the six variants precision runs from 0.308 to 0.403 (FDR <
+0.001, theirs FDR < 0.001). Per aspect: MF 0.358 / recall 0.411, CC 0.347
+/ 0.390, BP 0.281 / 0.259. Supra-domains: architecture precision 0.397,
+association precision 0.289. Precision falls because we now report seven
+times as many associations; the shared count rises fourfold and recall
+fourfold.
+
 #### Where the disagreement actually is
 
 This is the part a set intersection cannot tell you, and it is why the

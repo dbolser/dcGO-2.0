@@ -434,7 +434,10 @@ unchanged and 333,478 are supra-domain (14,541,186 before)
   keeps its own species.** `run_dcgo_human.py --species` still defaults to
   `human` for every ontology; the production matrix passes `--species
   allspecies` for GO (cells `go_allspecies_*`, release tables
-  `domain2-go_allspecies_*`) and keeps human-only GO as `go_human_*`. The
+  `domain2-go_allspecies_*`) and keeps human-only GO as `go_human_*`.
+  Production rerun under D9: `results/production_2026-12-22/` (on outsee4;
+  GO `overall-test` 866,124 significant associations; numbers in
+  `TODO.md`, D9). The
   UniProt, disease, HPO and other human layers stay human (Swiss-Prot is
   all-species, but no held-out test covers those layers trained on all
   species); model-organism layers train on their organism. Runtime is
