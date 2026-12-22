@@ -441,6 +441,27 @@ implementation.
   rows), rescore both cells without retraining, and apply the rule again,
   falling back to protein-level F_max if it still picks nothing; whether to
   train on all species by default is decided after that. Post hoc.
+  **Scorer fixed 2026-12-22 (post hoc; not yet rescored).**
+  `validation/temporal_domain_centric.py` now ranks the budget by q, then
+  h-score (larger first), then ids, and counts it on direct rows only. A
+  propagated file's direct rows are ranked on their own test (the run's
+  significant table): the file's own values are merged over each pair's
+  descendants (smallest q, largest h-score), which promotes general terms.
+  An output-propagation rung therefore scores exactly as its counterpart
+  without output propagation (human `supra_output` 0.084, as `supra`; 0.094
+  would be its direct rows on the merged values). Every row of
+  `ablation_domain_centric.tsv` records the rule (`ranking` column). Computed
+  from the run tables, budget 3,937 (old → new): human cell unchanged except
+  the output rungs (`supra_output` 0.031 → 0.084, `supra_input_output` 0.028
+  → 0.104, `supra_relative_output` 0.034 → 0.082, `full` 0.024 → 0.105);
+  all-species cell `supra` 0.070 → 0.157, `supra_input` 0.119 → 0.153,
+  `supra_input_relative` 0.059 → 0.090, `supra_relative` unchanged 0.102,
+  and each output rung now equals its counterpart (`supra_output` 0.329 →
+  0.157, `supra_input_output` 0.359 → 0.153, `supra_relative_output` 0.112
+  → 0.102, `full` 0.112 → 0.090). Rescore both
+  cells into `…_v4` and `…_v4_allspecies` (the runbook's new default; v3
+  cells are refused as destinations, finished rungs reused), then apply the
+  rule again.
 - [ ] **Settle the two open rules of the pre-registered primary endpoint**
   (gap noted under "Pre-registered evaluation" above), before it picks the
   production configuration. Any answer given now comes after the t0 cells

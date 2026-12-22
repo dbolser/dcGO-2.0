@@ -302,7 +302,9 @@ def test_the_subset_sidecar_is_kept_with_the_rung_manifests(tmp_path, monkeypatc
 # --------------------------------------------------------------------------- #
 #: The no-option locations, spelled out: they must not move.
 DEFAULT_RUN_DIR = "results/ablation-t0interpro/ipr_manual_v3"
-DEFAULT_EVAL_DIR = "validation/ablation_cells/ipr_manual_t0interpro_v3"
+DEFAULT_EVAL_DIR = "validation/ablation_cells/ipr_manual_t0interpro_v4"
+#: The cell scored before the precision_at_budget ranking of 2026-12-21.
+V3_EVAL_DIR = "validation/ablation_cells/ipr_manual_t0interpro_v3"
 #: A cell committed before the supra-domain rule of 2026-11-30.
 COMMITTED_EVAL_DIR = "validation/ablation_cells/ipr_manual_t0interpro"
 
@@ -551,6 +553,32 @@ def test_a_committed_cell_is_not_replaced(monkeypatch, capsys):
     # ... and the run with no directories given does not point at one.
     assert runbook.main(["--dry-run"]) == 0
     assert DEFAULT_EVAL_DIR in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("suffix", ["", "_allspecies", "_fdr0.001", "_manual_htp"])
+def test_a_cell_ranked_the_old_way_is_not_replaced(suffix, monkeypatch, capsys):
+    # The committed v3 cells were scored before the h-score tie-break and the
+    # direct-row budget: refused as a destination, however the cell was made.
+    monkeypatch.chdir(runbook.REPO)
+    assert runbook.ranking_conflicts(Path(V3_EVAL_DIR + suffix))
+    args = ["--dry-run", "--eval-dir", V3_EVAL_DIR + suffix]
+    if suffix == "_allspecies":
+        args += ["--species", "allspecies"]
+    elif suffix == "_manual_htp":
+        args += ["--evidence-filter", "manual_htp"]
+    elif suffix == "_fdr0.001":
+        args += ["--fdr-threshold", "1e-3"]
+    assert runbook.main(args) == 2
+    assert "another ranking rule" in capsys.readouterr().err
+
+
+def test_a_cell_ranked_this_way_is_rescored_in_place(tmp_path):
+    table = tmp_path / "ablation_domain_centric.tsv"
+    table.write_text(f"rung\tmetric\tranking\nsingle\tprecision\t{runbook.RANKING}\n")
+    assert runbook.ranking_conflicts(tmp_path) == []
+    assert runbook.ranking_conflicts(tmp_path / "absent") == []
+    table.write_text("rung\tmetric\nsingle\tprecision\n")
+    assert "before 2026-12-21" in runbook.ranking_conflicts(tmp_path)[0]
 
 
 @pytest.mark.parametrize(
