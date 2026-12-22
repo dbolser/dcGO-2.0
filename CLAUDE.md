@@ -181,9 +181,12 @@ uv run python scripts/run_t0_interpro_ablation.py --dry-run
 uv run python scripts/run_t0_interpro_ablation.py --fdr-threshold 1e-3 --dry-run
 # D6: train on all species (GOA UniProt 2021-04-08 with its human rows
 # replaced by the t0 GAF's, + InterPro 85.0), evaluate exactly as the human
-# cell (…_v3_allspecies; --match-cell v3: same inputs, budget). D7: train with the
-# high-throughput codes (--evidence-filter manual_htp, …_v3_manual_htp).
-# Not yet run; the committed cells also pass the InterPro2GO endpoint:
+# cell (--match-cell: same inputs, budget). D7: train with the high-throughput
+# codes (--evidence-filter manual_htp). Both run 2026-12-21 (…_v3_allspecies,
+# …_v3_manual_htp). Evaluations now default to …_v4[…]: the v3 rungs (reused,
+# not retrained) scored with precision_at_budget ranked by q then h-score on
+# direct rows (TODO.md P0); a v3 cell is refused as a destination. The
+# committed cells also pass the InterPro2GO endpoint:
 # --eval-arg=--interpro2go-t0 --eval-arg=data/raw/interpro_archive/85.0/interpro2go
 # --eval-arg=--interpro2go-t1 --eval-arg=data/raw/interpro2go/interpro2go
 uv run python scripts/run_t0_interpro_ablation.py --species allspecies --dry-run

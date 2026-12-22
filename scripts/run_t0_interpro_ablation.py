@@ -82,7 +82,15 @@ human cell at the same FDR threshold (``--match-cell`` here overrides it):
 the evaluator refuses unless every evaluation input that cell recorded (t0
 and t1 GAFs, transfer and cohort protein2ipr; GO and InterPro2GO where
 recorded) has the same SHA-256, and takes that cell's fixed budget for
-``precision_at_budget`` (3937 for v3) instead of its own smallest rung's.
+``precision_at_budget`` (3937 for v3 and v4) instead of its own smallest
+rung's.
+
+The evaluation directories default to ``ipr_manual_t0interpro_v4[...]``
+while the run directories stay ``ipr_manual_v3[...]``: v4 is the v3 rungs
+rescored with ``precision_at_budget`` ranked by q, then h-score, on direct
+rows only (``validation/temporal_domain_centric.py``, ``RANKING``). Finished
+rungs are reused, so rescoring a cell is the evaluation step alone; a
+directory holding a cell ranked another way (every v3 cell) is refused.
 
 ``--evidence-filter NAME`` trains every rung under that preset instead of the
 one its manifest records (``manual``), e.g. ``manual_htp`` (decision D7:
@@ -111,6 +119,7 @@ file again, so it must reproduce the committed ``ipr_manual`` numbers exactly.
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import shutil
 import subprocess
@@ -132,6 +141,8 @@ from src.universe_provenance import marker_path, read_marker  # noqa: E402
 sys.path.insert(0, str(REPO / "scripts"))
 from splice_gaf import read_sidecar as read_splice_record  # noqa: E402
 from splice_gaf import sidecar_path as splice_sidecar  # noqa: E402
+
+from validation.temporal_domain_centric import RANKING  # noqa: E402
 
 MANIFESTS = REPO / "validation" / "ablation_manifests"
 ARCHIVE = Path("data/raw/interpro_archive/85.0/protein2ipr.dat.gz")
@@ -167,12 +178,16 @@ TRAINING_GAFS = {"human": T0_GAF, "allspecies": ALLSPECIES_GAF}
 DEFAULT_SPECIES = "human"
 #: The committed ipr_manual cell's protein2ipr, whose proteins are the cohort.
 COHORT = Path("data/interim/protein2ipr_human.dat.gz")
-#: Where the cell is trained and evaluated when no directory is given. "v3":
-#: the cell under the supra-domain rule of 2026-11-30. The committed cells
-#: ``ipr_manual_t0interpro`` and ``ipr_manual_t0interpro_v2`` were made under
-#: earlier rules and are never scored into (:func:`supra_rule_conflicts`).
+#: Where the cell is trained and evaluated when no directory is given. The
+#: rungs are "v3": trained under the supra-domain rule of 2026-11-30. The
+#: committed cells ``ipr_manual_t0interpro`` and ``ipr_manual_t0interpro_v2``
+#: were made under earlier rules and are never scored into
+#: (:func:`supra_rule_conflicts`). The evaluation is "v4": the v3 rungs scored
+#: with precision_at_budget ranked as ``temporal_domain_centric.RANKING``
+#: says (2026-12-21). The v3 cells, ranked the old way, are never scored into
+#: (:func:`ranking_conflicts`); finished v3 rungs are reused, not retrained.
 RUN_DIR = Path("results/ablation-t0interpro/ipr_manual_v3")
-EVAL_DIR = Path("validation/ablation_cells/ipr_manual_t0interpro_v3")
+EVAL_DIR = Path("validation/ablation_cells/ipr_manual_t0interpro_v4")
 #: ``validation/ablation.py`` options this script sets itself. ``--eval-arg``
 #: may not name them: the directory checks and the manifest copy below go by
 #: this script's own ``--run-dir``/``--eval-dir``.
@@ -500,6 +515,28 @@ def supra_rule_conflicts(
     return problems
 
 
+def ranking_conflicts(eval_dir: Path) -> list[str]:
+    """An evaluation in ``eval_dir`` whose precision_at_budget was ranked
+    otherwise than :data:`RANKING` (one line, or none).
+
+    The domain-centric table records the ranking on every row since
+    2026-12-21; a table without the column was ranked by q and ids, with a
+    propagated file's ancestor rows counted. Scoring into such a directory
+    would replace a committed cell with one made by another rule.
+    """
+    table = eval_dir / "ablation_domain_centric.tsv"
+    if not table.exists():
+        return []
+    with open(table, encoding="utf-8", newline="") as handle:
+        found = {
+            row.get("ranking") or "" for row in csv.DictReader(handle, delimiter="\t")
+        }
+    if found <= {RANKING}:
+        return []
+    shown = sorted(f or "q, then ids (before 2026-12-21)" for f in found)
+    return [f"{table} ranks precision_at_budget by {'; '.join(shown)}"]
+
+
 def training_subset_for(
     species: str, subset: Path, training_subset: Path | None = None
 ) -> Path:
@@ -808,6 +845,18 @@ def main(argv: list[str] | None = None) -> int:
         print(
             "Refusing to replace a cell made under other supra-domain settings: "
             "choose another --eval-dir (and --run-dir).",
+            file=sys.stderr,
+        )
+        return 2
+
+    conflicts = ranking_conflicts(eval_dir)
+    if conflicts:
+        for problem in conflicts:
+            print(problem, file=sys.stderr)
+        print(
+            "Refusing to replace a cell scored under another ranking rule: "
+            "choose another --eval-dir (the finished rungs in --run-dir are "
+            "reused).",
             file=sys.stderr,
         )
         return 2
