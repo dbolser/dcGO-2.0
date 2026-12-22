@@ -20,9 +20,16 @@ curators **added** to InterPro2GO between the training snapshot (t0, InterPro
   not candidates for "added" either way.
 * **recall** = |pred ∩ added| / |added|.
 * **precision_at_budget** — the same precision over the top-``budget`` direct
-  single-domain associations by q-value, so rungs of very different size are
-  compared at equal cost. The driver sets the budget to the smallest rung's
-  eligible association count.
+  single-domain associations, so rungs of very different size are compared at
+  equal cost. The driver sets the budget to the smallest rung's eligible
+  direct-association count. Rows are ranked by :data:`RANKING`: q-value, then
+  h-score (``hyper_score``; larger first) among equal q, then ids. A table
+  read from the True-Path-propagated file counts its ``direct`` rows only:
+  its ancestor rows are not candidates for the budget, the direct rows are
+  ranked on their own test (the run's significant table, not the
+  propagated file's merged values), and the chosen rows are propagated by
+  the scorer exactly as for a table without them. An output-propagation
+  rung therefore scores as its counterpart without output propagation.
 
 Uncertainty is a **paired bootstrap over domains**: every replicate resamples
 the eligible domains with replacement and re-scores every rung on that one
@@ -51,6 +58,7 @@ import math
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -58,8 +66,31 @@ import pandas as pd
 Pair = tuple[str, str]
 GetAncestors = Callable[[str], Iterable[str]]
 
-#: a direct association: (domain, term, q-value)
-Scored = tuple[str, str, float]
+
+class Scored(NamedTuple):
+    """One association of a rung's table.
+
+    ``h`` is its h-score (``hyper_score`` in the significant table,
+    ``association_score`` in the propagated file; NaN when the table has
+    neither). ``direct`` is False for the ancestor rows of a propagated file.
+    """
+
+    domain: str
+    term: str
+    q: float
+    h: float = math.nan
+    direct: bool = True
+
+
+#: How precision_at_budget orders a rung's direct rows; written beside every
+#: row of the output so tables ranked another way are told apart. Before
+#: 2026-12-21 the order was q, then ids, and a propagated file's ancestor
+#: rows were ranked with its direct ones on the file's merged values.
+RANKING = (
+    "direct rows on their own test: q, then h-score descending, then domain and term"
+)
+#: The h-score column of each table the scorer reads.
+H_SCORE_COLUMNS = ("hyper_score", "association_score")
 
 SIGNATURE_PREFIXES = {"ssf": "SSF", "pfam": "PF"}
 METRICS = (
@@ -212,27 +243,70 @@ def is_single_domain(domain: str) -> bool:
 
 
 def load_single_associations(path: Path) -> list[Scored]:
-    """Direct single-domain ``(domain, term, q)`` rows of a rung's table.
+    """Single-domain rows of a rung's table.
 
-    Accepts the significant-association table (``adj_p_value``) and the
-    True-Path-propagated one (``q_value``; its ancestor rows are kept — they
-    are what that rung reports).
+    Accepts the significant-association table (``adj_p_value``,
+    ``hyper_score``) and the True-Path-propagated one (``q_value``,
+    ``association_score``). The propagated file's ancestor rows are kept,
+    marked ``direct=False`` (``annotation_type``): they are what that rung
+    reports, but not candidates for the budget. A table with no h-score
+    column is refused, since the budget's ranking needs it.
     """
     frame = pd.read_csv(path, sep="\t")
     q_column = "adj_p_value" if "adj_p_value" in frame.columns else "q_value"
+    h_column = next((c for c in H_SCORE_COLUMNS if c in frame.columns), None)
     missing = {"domain", "go_term", q_column} - set(frame.columns)
+    if h_column is None:
+        missing.add(" or ".join(H_SCORE_COLUMNS))
     if missing:
         raise ValueError(f"{path} is missing columns: {sorted(missing)}")
     frame = frame[frame["domain"].map(is_single_domain)]
+    direct = (
+        frame["annotation_type"].eq("direct")
+        if "annotation_type" in frame.columns
+        else pd.Series(True, index=frame.index)
+    )
     return [
-        (str(d), str(t), float(q))
-        for d, t, q in zip(frame["domain"], frame["go_term"], frame[q_column])
+        Scored(str(d), str(t), float(q), float(h), bool(is_direct))
+        for d, t, q, h, is_direct in zip(
+            frame["domain"], frame["go_term"], frame[q_column], frame[h_column], direct
+        )
     ]
+
+
+def pool_rows(rows: Iterable[Scored]) -> list[Scored]:
+    """One row per ``(domain, term)``: smallest q and largest h-score.
+
+    The merge the pipeline's own propagation makes when two rows support one
+    pair (``src.hierarchy.propagate_via_ancestors``), with one exception:
+    direct rows are pooled among themselves, and a pair with a direct row
+    keeps only direct values, so an ancestor row (which carries its
+    descendants' merged values) never changes how a direct row is ranked.
+    """
+    best: dict[Pair, Scored] = {}
+    for row in rows:
+        key = (row.domain, row.term)
+        seen = best.get(key)
+        if seen is None or (row.direct and not seen.direct):
+            best[key] = row
+            continue
+        if seen.direct and not row.direct:
+            continue
+        hs = [h for h in (seen.h, row.h) if not math.isnan(h)]
+        best[key] = Scored(
+            row.domain,
+            row.term,
+            min(seen.q, row.q),
+            max(hs) if hs else math.nan,
+            row.direct,
+        )
+    return list(best.values())
 
 
 @dataclass(frozen=True)
 class RungTable:
-    """A rung's direct single-domain associations, keyed by InterPro entry."""
+    """A rung's single-domain rows, keyed by InterPro entry (a propagated
+    file's ancestor rows included, marked ``direct=False``)."""
 
     name: str
     direct: tuple[Scored, ...]
@@ -244,20 +318,60 @@ def map_signatures(
 ) -> tuple[list[Scored], int]:
     """Re-key signature-keyed associations onto InterPro entries.
 
-    Signatures of one entry pool: a pair predicted by two of them keeps the
-    smaller q. Returns ``(rows, n_unmapped_signatures)``.
+    Signatures of one entry pool (:func:`pool_rows`): a pair predicted by two
+    of them keeps the smaller q and the larger h-score. Returns
+    ``(rows, n_unmapped_signatures)``.
     """
-    best: dict[Pair, float] = {}
+    mapped: list[Scored] = []
     unmapped: set[str] = set()
-    for signature, term, q in rows:
-        entry = sig_to_entry.get(signature)
+    for row in rows:
+        entry = sig_to_entry.get(row.domain)
         if entry is None:
-            unmapped.add(signature)
+            unmapped.add(row.domain)
             continue
-        key = (entry, term)
-        if q < best.get(key, math.inf):
-            best[key] = q
-    return [(d, t, q) for (d, t), q in best.items()], len(unmapped)
+        mapped.append(row._replace(domain=entry))
+    return pool_rows(mapped), len(unmapped)
+
+
+def own_test_table(path: Path) -> Path | None:
+    """The significant table beside a propagated file (``None`` for any other).
+
+    ``domain[_<key>]_go_annotations_propagated.tsv`` ->
+    ``domain[_<key>]_go_associations_significant.tsv``, as the pipeline names
+    them in one run directory.
+    """
+    if "_annotations_propagated" not in path.name:
+        return None
+    return path.with_name(
+        path.name.replace("_annotations_propagated", "_associations_significant")
+    )
+
+
+def with_own_test_values(rows: Sequence[Scored], own: Path) -> list[Scored]:
+    """``rows`` of a propagated file, its direct rows carrying their own test.
+
+    The propagated file merges every pair's support: a direct row's q-value
+    is the smallest, and its h-score the largest, over the pair *and all its
+    descendants* (``src.hierarchy.propagate_via_ancestors``), so a general
+    term inherits the evidence of its strongest child. The budget ranks each
+    association on its own test, so the direct rows take the q-value and
+    h-score of the run's significant table, which holds exactly those pairs
+    (refused otherwise). Ancestor rows are kept as they are.
+    """
+    if not own.exists():
+        raise FileNotFoundError(
+            f"{own} (the significant table of the propagated file beside it) "
+            "is needed to rank its direct rows"
+        )
+    by_pair = {(r.domain, r.term): r for r in load_single_associations(own)}
+    direct = {(r.domain, r.term) for r in rows if r.direct}
+    if direct != set(by_pair):
+        raise ValueError(
+            f"{own} holds {len(set(by_pair) - direct):,} pairs that are not "
+            f"direct rows of its propagated file, which holds "
+            f"{len(direct - set(by_pair)):,} it does not"
+        )
+    return [by_pair[(r.domain, r.term)] if r.direct else r for r in rows]
 
 
 def load_rung(
@@ -268,16 +382,17 @@ def load_rung(
 ) -> RungTable:
     """A rung's single-domain rows, on InterPro entries and live GO ids.
 
+    A propagated file's direct rows take their own q-value and h-score from
+    the significant table beside it (:func:`with_own_test_values`).
     ``remap`` (:func:`retired_id_remapper`) puts retired ids on their
-    successor; two rows that land on one pair keep the smaller q.
+    successor; two rows that land on one pair are pooled (:func:`pool_rows`).
     """
     rows = load_single_associations(path)
+    own = own_test_table(path)
+    if own is not None:
+        rows = with_own_test_values(rows, own)
     if remap is not None:
-        best: dict[Pair, float] = {}
-        for domain, term, q in rows:
-            key = (domain, remap(term))
-            best[key] = min(q, best.get(key, math.inf))
-        rows = [(d, t, q) for (d, t), q in best.items()]
+        rows = pool_rows(row._replace(term=remap(row.term)) for row in rows)
     n_unmapped = 0
     if sig_to_entry is not None:
         rows, n_unmapped = map_signatures(rows, sig_to_entry)
@@ -287,9 +402,24 @@ def load_rung(
 # --------------------------------------------------------------------------- #
 # Scoring                                                                      #
 # --------------------------------------------------------------------------- #
+def rank_key(row: Scored) -> tuple[float, float, str, str]:
+    """:data:`RANKING`: q, then h-score (larger first; NaN last), then ids.
+
+    The h-score separates the rows whose q-values are equal, which they are
+    when p-values underflow to 0 (thousands of rows in the all-species cell).
+    """
+    h = -row.h if not math.isnan(row.h) else math.inf
+    return (row.q, h, row.domain, row.term)
+
+
 def top_by_q(rows: Iterable[Scored], budget: int | None) -> list[Scored]:
-    """The ``budget`` most significant rows (ties broken by id, for determinism)."""
-    ordered = sorted(rows, key=lambda r: (r[2], r[0], r[1]))
+    """The ``budget`` strongest *direct* rows by :data:`RANKING`.
+
+    Ancestor rows of a propagated file are left out before counting, so the
+    budget buys the same thing in every rung; the scorer propagates the
+    chosen rows itself.
+    """
+    ordered = sorted((r for r in rows if r.direct), key=rank_key)
     return ordered if budget is None else ordered[:budget]
 
 
@@ -359,7 +489,7 @@ def domain_counts(
     direct = [r for r in rung.direct if r[0] in index]
 
     def tally(rows: Iterable[Scored]) -> tuple[np.ndarray, np.ndarray, np.ndarray, int]:
-        pred = propagate_pairs(((d, t) for d, t, _ in rows), get_ancestors)
+        pred = propagate_pairs(((r.domain, r.term) for r in rows), get_ancestors)
         hit = np.zeros(len(eligible))
         on_gained = np.zeros(len(eligible))
         known = np.zeros(len(eligible))
@@ -403,9 +533,12 @@ def eligible_domains(delta: CuratedDelta, universe: Iterable[str] | None) -> lis
 
 
 def default_budget(rungs: Iterable[RungTable], eligible: Iterable[str]) -> int:
-    """The smallest rung's eligible direct-association count."""
+    """The smallest rung's eligible direct-association count (ancestor rows of
+    a propagated file are not counted)."""
     keep = set(eligible)
-    return min(sum(1 for d, _, _ in r.direct if d in keep) for r in rungs)
+    return min(
+        sum(1 for row in r.direct if row.direct and row.domain in keep) for r in rungs
+    )
 
 
 def _percentile_ci(samples: np.ndarray, level: float) -> tuple[float, float]:
@@ -471,6 +604,7 @@ def evaluate_rungs(
                     "delta_ci_hi": d_hi,
                     "budget": budget,
                     "n_replicates": n_bootstrap,
+                    "ranking": RANKING,
                 }
             )
         for m, value in table.counts().items():
@@ -487,6 +621,7 @@ def evaluate_rungs(
                     "delta_ci_hi": float("nan"),
                     "budget": budget,
                     "n_replicates": 0,
+                    "ranking": RANKING,
                 }
             )
     return rows
@@ -547,7 +682,7 @@ def main() -> int:  # pragma: no cover - I/O wiring
         "--budget",
         type=int,
         default=None,
-        help="Top-N direct associations by q for precision_at_budget "
+        help="Top-N direct associations (by q, then h-score) for precision_at_budget "
         "(default: the smallest rung's eligible count)",
     )
     parser.add_argument(

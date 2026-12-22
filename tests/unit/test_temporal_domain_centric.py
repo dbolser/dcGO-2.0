@@ -65,15 +65,20 @@ def test_a_retired_id_and_its_successor_are_not_an_addition():
 def test_rung_rows_on_retired_ids_are_remapped_and_pooled(tmp_path):
     path = tmp_path / "assoc.tsv"
     path.write_text(
-        "domain\tgo_term\tadj_p_value\nD1\told\t1e-3\nD1\tmid\t1e-6\nD2\tgone\t1e-2\n"
+        "domain\tgo_term\tadj_p_value\thyper_score\n"
+        "D1\told\t1e-3\t9.0\nD1\tmid\t1e-6\t4.0\nD2\tgone\t1e-2\t2.0\n"
     )
     remap = tdc.retired_id_remapper({"old": "mid"}, {"gone": "leaf"})
     rung = tdc.load_rung("r", path, remap=remap)
-    assert sorted(rung.direct) == [("D1", "mid", 1e-6), ("D2", "leaf", 1e-2)]
+    # Pooled as the pipeline merges support: smallest q, largest h-score.
+    assert sorted(rung.direct) == [
+        ("D1", "mid", 1e-6, 9.0, True),
+        ("D2", "leaf", 1e-2, 2.0, True),
+    ]
 
 
 def _rung(name, rows):
-    return tdc.RungTable(name, tuple(rows))
+    return tdc.RungTable(name, tuple(tdc.Scored(*r) for r in rows))
 
 
 def test_precision_recall_and_budget_on_a_known_example(delta):
@@ -118,6 +123,7 @@ def test_precision_recall_and_budget_on_a_known_example(delta):
     )
     assert by[("good", "recall")]["ci_lo"] <= 0.5 <= by[("good", "recall")]["ci_hi"]
     assert by[("good", "recall")]["budget"] == 1
+    assert {r["ranking"] for r in rows} == {tdc.RANKING}
 
 
 def test_default_budget_is_the_smallest_rungs_eligible_count(delta):
@@ -144,15 +150,18 @@ def test_signature_mapping_pools_and_counts_unmapped():
     sig_map = {"SSF1": "D1", "SSF2": "D1", "SSF3": "D2"}
     rows, n_unmapped = tdc.map_signatures(
         [
-            ("SSF1", "leaf", 1e-3),
-            ("SSF2", "leaf", 1e-9),
-            ("SSF3", "mid", 1e-2),
-            ("SSF9", "mid", 1e-2),
+            tdc.Scored("SSF1", "leaf", 1e-3, 7.0),
+            tdc.Scored("SSF2", "leaf", 1e-9, 5.0),
+            tdc.Scored("SSF3", "mid", 1e-2, 1.0),
+            tdc.Scored("SSF9", "mid", 1e-2, 1.0),
         ],
         sig_map,
     )
     assert n_unmapped == 1
-    assert sorted(rows) == [("D1", "leaf", 1e-9), ("D2", "mid", 1e-2)]
+    assert sorted(rows) == [
+        ("D1", "leaf", 1e-9, 7.0, True),
+        ("D2", "mid", 1e-2, 1.0, True),
+    ]
 
 
 def test_protein2ipr_universe_maps_signatures_to_entries(tmp_path):
@@ -200,9 +209,143 @@ def test_read_interpro2go_and_single_rows(tmp_path):
     }
     table = tmp_path / "assoc.tsv"
     table.write_text(
-        "domain\tgo_term\tq_value\nIPR1\tGO:1\t0.001\nIPR1,IPR2\tGO:1\t0.002\n"
+        "domain\tgo_term\tq_value\tassociation_score\tannotation_type\n"
+        "IPR1\tGO:1\t0.001\t3.5\tdirect\n"
+        "IPR1\tGO:2\t0.001\t3.5\tpropagated\n"
+        "IPR1,IPR2\tGO:1\t0.002\t1.0\tdirect\n"
     )
-    assert tdc.load_single_associations(table) == [("IPR1", "GO:1", 0.001)]
+    assert tdc.load_single_associations(table) == [
+        ("IPR1", "GO:1", 0.001, 3.5, True),
+        ("IPR1", "GO:2", 0.001, 3.5, False),
+    ]
+
+
+def test_pooling_never_lends_ancestor_values_to_a_direct_row():
+    # After the retired-id remap a direct row and an ancestor row can land on
+    # one pair; the direct row keeps its own test. Rows of one kind pool.
+    direct = tdc.Scored("D1", "mid", 1e-3, 1.0, True)
+    ancestor = tdc.Scored("D1", "mid", 0.0, 9.0, False)
+    assert tdc.pool_rows([ancestor, direct]) == [direct]
+    assert tdc.pool_rows([direct, ancestor]) == [direct]
+    other = tdc.Scored("D1", "mid", 1e-5, 0.5, True)
+    assert tdc.pool_rows([direct, ancestor, other]) == [
+        tdc.Scored("D1", "mid", 1e-5, 1.0, True)
+    ]
+
+
+def test_a_table_without_an_h_score_is_refused(tmp_path):
+    table = tmp_path / "assoc.tsv"
+    table.write_text("domain\tgo_term\tadj_p_value\nIPR1\tGO:1\t0.001\n")
+    with pytest.raises(ValueError, match="hyper_score or association_score"):
+        tdc.load_single_associations(table)
+
+
+# --------------------------------------------------------------------------- #
+# precision_at_budget ranking                                                  #
+# --------------------------------------------------------------------------- #
+def test_a_tie_at_q_zero_is_broken_by_the_h_score_not_the_id(delta):
+    # Both rows have q = 0 (underflow). By id D1 would come first; the
+    # h-score says D2's association is the stronger and takes the budget of 1.
+    rows = [tdc.Scored("D1", "leaf", 0.0, 5.0), tdc.Scored("D2", "other", 0.0, 40.0)]
+    assert tdc.top_by_q(rows, 1) == [rows[1]]
+    # q still decides first: a smaller q beats any h-score.
+    weak_q = tdc.Scored("D3", "root", 1e-300, 99.0)
+    assert tdc.top_by_q([weak_q, *rows], 3) == [rows[1], rows[0], weak_q]
+    # Equal q and h-score: ids, for determinism; a missing h-score goes last.
+    tied = [tdc.Scored("D2", "x", 0.0, 5.0), tdc.Scored("D1", "y", 0.0, 5.0)]
+    nan = tdc.Scored("D0", "z", 0.0)
+    assert tdc.top_by_q([nan, *tied], None) == [tied[1], tied[0], nan]
+
+    by = {
+        (r["rung"], r["metric"]): r["value"]
+        for r in tdc.evaluate_rungs(
+            [_rung("r", rows)], delta, get_ancestors, budget=1, n_bootstrap=5
+        )
+    }
+    # (D2, other) is an added pair; (D1, leaf) would also hit, but its
+    # propagation adds two pairs known at t0 to the denominator.
+    assert by[("r", "precision_at_budget")] == pytest.approx(1 / 2)
+
+
+def test_ancestor_rows_are_not_counted_in_the_budget(delta):
+    # A propagated table: (D1, leaf) direct with its ancestors as rows of
+    # their own, carrying the child's q (the pipeline's merge), then a
+    # weaker direct row on D2.
+    rows = [
+        tdc.Scored("D1", "leaf", 1e-9, 9.0, True),
+        tdc.Scored("D1", "mid", 1e-9, 9.0, False),
+        tdc.Scored("D1", "root", 1e-9, 9.0, False),
+        tdc.Scored("D2", "other", 1e-3, 2.0, True),
+    ]
+    assert tdc.top_by_q(rows, 2) == [rows[0], rows[3]]
+    # The default budget counts direct rows only.
+    eligible = tdc.eligible_domains(delta, None)
+    assert tdc.default_budget([_rung("p", rows)], eligible) == 2
+    by = {
+        (r["rung"], r["metric"]): r["value"]
+        for r in tdc.evaluate_rungs(
+            [_rung("p", rows)], delta, get_ancestors, budget=2, n_bootstrap=5
+        )
+    }
+    assert by[("p", "n_hit_at_budget")] == 2
+
+
+SIGNIFICANT = (
+    "domain\tgo_term\tadj_p_value\thyper_score\n"
+    "D1\tleaf\t0\t2.0\n"
+    "D1\tmid\t1e-3\t1.0\n"
+    "D2\tother\t1e-4\t5.0\n"
+)
+# The same run's propagated file: the direct rows, with (D1, mid) carrying
+# the merged support of its children (smallest q, largest h-score, as
+# src.hierarchy.propagate_via_ancestors writes it), plus ancestor rows.
+PROPAGATED = (
+    "domain\tgo_term\tq_value\tassociation_score\tannotation_type\n"
+    "D1\tleaf\t0\t2.0\tdirect\n"
+    "D1\tmid\t0\t6.0\tdirect\n"
+    "D1\troot\t0\t6.0\tpropagated\n"
+    "D2\tother\t1e-4\t5.0\tdirect\n"
+    "D2\troot\t1e-4\t5.0\tpropagated\n"
+)
+
+
+def test_an_output_propagated_table_chooses_the_rows_of_its_direct_table(
+    delta, tmp_path
+):
+    run = tmp_path / "supra_output"
+    run.mkdir()
+    (run / "domain_go_associations_significant.tsv").write_text(SIGNIFICANT)
+    propagated = run / "domain_go_annotations_propagated.tsv"
+    propagated.write_text(PROPAGATED)
+    other = tmp_path / "supra"
+    other.mkdir()
+    (other / "domain_go_associations_significant.tsv").write_text(SIGNIFICANT)
+
+    a = tdc.load_rung("supra", other / "domain_go_associations_significant.tsv")
+    b = tdc.load_rung("supra_output", propagated)
+    for budget in (1, 2, 3, None):
+        assert tdc.top_by_q(a.direct, budget) == tdc.top_by_q(b.direct, budget)
+    # On the file's merged values (D1, mid) would have taken the budget of 1.
+    merged = tdc.load_single_associations(propagated)
+    assert tdc.top_by_q(merged, 1)[0][:2] == ("D1", "mid")
+    assert tdc.top_by_q(b.direct, 1)[0][:2] == ("D1", "leaf")
+
+    rows = tdc.evaluate_rungs([a, b], delta, get_ancestors, budget=1, n_bootstrap=5)
+    values = {(r["rung"], r["metric"]): r["value"] for r in rows}
+    for metric in ("precision", "precision_at_budget", "n_hit_at_budget"):
+        assert values[("supra", metric)] == values[("supra_output", metric)]
+
+
+def test_a_propagated_file_needs_its_matching_significant_table(tmp_path):
+    propagated = tmp_path / "domain_go_annotations_propagated.tsv"
+    propagated.write_text(PROPAGATED)
+    with pytest.raises(FileNotFoundError, match="significant table"):
+        tdc.load_rung("r", propagated)
+    (tmp_path / "domain_go_associations_significant.tsv").write_text(
+        SIGNIFICANT + "D3\troot\t1e-2\t1.0\n"
+    )
+    with pytest.raises(ValueError, match="1 pairs that are not direct rows"):
+        tdc.load_rung("r", propagated)
 
 
 # --------------------------------------------------------------------------- #
