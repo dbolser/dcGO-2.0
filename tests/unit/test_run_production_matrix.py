@@ -82,6 +82,25 @@ def test_a_cell_made_with_the_same_flags_is_skipped(tmp_path, no_runs):
     assert no_runs == []
 
 
+def test_an_interrupted_cell_is_run_again(tmp_path, monkeypatch, capsys):
+    # Same command, but the manifest was never finalised: partial outputs.
+    no_runs = []
+
+    def run(*args, **kwargs):
+        no_runs.append(args)
+        return matrix.subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(matrix.subprocess, "run", run)
+    _finish(tmp_path, _command(tmp_path, matrix.PAPER_PARITY_FLAGS))
+    manifest = tmp_path / CELL / "run_manifest_go.json"
+    data = json.loads(manifest.read_text())
+    manifest.write_text(json.dumps({**data, "status": "running"}))
+    argv = ["--output-root", str(tmp_path), "--only", CELL, "--num-cores", "2"]
+    assert matrix.main(argv) == 0
+    assert len(no_runs) == 1
+    assert "interrupted" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(
     "parameters,reason",
     [
