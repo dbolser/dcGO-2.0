@@ -179,8 +179,9 @@ counts or scores supra-domains was rerun under the rule of item 3 on
      (P0 below). Post hoc: decided after the human result was read. Until
      then `overall-test` stays the default.
    - D6 outcome (2026-12-22): applied to the all-species t0 cell, rescored
-     with the fixed scorer, the rule picks `overall-test`; it stays the
-     default and `paper-model` stays an option. Figures in the P0 item
+     with the fixed scorer, the rule ties `single`, `supra` (`overall-test`)
+     and `supra_output`; the owner kept supra-domains, so `overall-test`
+     stays the default and `paper-model` stays an option. Figures in the P0 item
      below. Post hoc: both the choice of the all-species cell and the scorer
      fix came after results were read.
 5. **`ND` dropped from the `manual` evidence filter — done (2026-10-15).**
@@ -188,8 +189,9 @@ counts or scores supra-domains was rerun under the rule of item 3 on
    (HTP, HDA, HMP, HGI, HEP). On GOA release 205 that is 18,629 annotated
    proteins with the filter as it is, against 18,713 if those codes were
    kept. Decided 2026-12-21 (D7): try both, training with and without the
-   high-throughput codes and comparing. The preset is `manual_htp`
-   (implemented, not yet run; item below).
+   high-throughput codes and comparing. The preset is `manual_htp`; run
+   2026-12-21 (`ipr_manual_t0interpro_v3_manual_htp`): no material
+   difference in BP or MF, so `manual` stays the default (item below).
 6. **`validation/apply_relative_inference.py` and ledger rows B8/B9 retired —
    done (2026-10-15).**
 
@@ -408,8 +410,9 @@ implementation.
 ## P0 — publication blockers
 
 - [x] **Run the t0 ablation cell trained on all species, and choose the
-  default configuration from it (D6, 2026-12-21) — done 2026-12-22: the
-  rule picks `overall-test` (outcome at the end of this item).** On the human-only t0
+  default configuration from it (D6, 2026-12-21) — done 2026-12-22:
+  `overall-test`, from a tie the rule does not break (outcome at the end
+  of this item).** On the human-only t0
   cells the pre-registered rule picks no configuration ("Phase A status",
   item 4). Implemented, not yet run:
   `scripts/run_t0_interpro_ablation.py --species allspecies` trains the
@@ -432,8 +435,11 @@ implementation.
   **Run 2026-12-21** (commit `10f5593`, 2 h 26 min, 24 GB peak). The
   evaluation is identical to v3 (same input hashes, cohort, 2,054 added
   pairs, budget 3,937; the naive rows match byte for byte). Robust: all-
-  species training raises protein-level F_max at IC ≥ 2 in every rung
-  (`overall-test` BP 0.159 → 0.202, MF 0.301 → 0.332, CC 0.142 → 0.206), and
+  species training raises the point estimate of protein-level F_max at IC
+  ≥ 2 in 25 of 27 rung × aspect comparisons, the exceptions being MF under
+  `supra_input_relative` and `full` (0.270 → 0.263); no paired test across
+  the two cells has been run (`overall-test` BP 0.159 → 0.202, MF 0.301 →
+  0.332, CC 0.142 → 0.206), and
   the relative test still lowers it (`supra_relative` − `supra` MF −0.065
   [−0.108, −0.033], BP −0.029 [−0.055, −0.003]); output propagation leaves
   F_max exactly unchanged. **The primary endpoint cannot be read in this
@@ -484,29 +490,42 @@ implementation.
   `…_v3_allspecies`, paired over proteins): `supra` − `single` BP −0.004
   [−0.012, 0.005], MF 0.001 [−0.010, 0.012]; `supra_input` − `supra` BP
   −0.005 [−0.021, 0.005], MF 0.004 [−0.008, 0.016]; `full` − `single` MF
-  −0.068 [−0.105, −0.032] (BP −0.017 [−0.040, 0.007]). So the rule picks
-  `overall-test`: the simplest of the tied best rungs. Supra-domains are
-  kept because they are the point of the method; they change nothing
-  measurable here. The default configuration stays `overall-test`;
-  `paper-model` stays an option, now significantly worse on both endpoints
-  in this cell. The human cell (`…_v4`) is unchanged and inconclusive: its
+  −0.068 [−0.105, −0.032] (BP −0.017 [−0.040, 0.007]). So the
+  single-domain endpoint ties `single`, `supra` and `supra_output`, F_max
+  does not separate them (`supra_output` − `supra` is exactly 0), and the
+  rule alone would pick the simplest, `single`. The supra-domain part of
+  the primary endpoint (temporal enrichment: how many times more often a
+  rung's supra-domain associations were later curated, on carriers
+  unannotated at t0, than the terms' base rate) favours `supra`: 18.5×
+  [16.4, 20.7] on 138,999 associations, against `supra_relative` 17.7×
+  [16.2, 19.4], `supra_input_relative` 10.1× [9.8, 10.4], `supra_output`
+  4.15× [4.09, 4.22] and `full` 4.01× [3.93, 4.08] (no paired intervals;
+  the output-propagation rungs are pooled with their ancestor rows, so
+  their low values are partly those rows). It cannot compare `supra` with
+  `single`, which has no supra-domains. The owner kept supra-domains, so
+  the configuration chosen is `overall-test`; that is the owner's choice,
+  not the rule's, and post hoc. The default configuration stays
+  `overall-test`; `paper-model` stays an option, significantly worse than
+  `overall-test` on the single-domain endpoint and than `single` on MF
+  F_max in this cell. The human cell (`…_v4`) is unchanged and inconclusive: its
   highest point estimate, input propagation plus the relative test 0.105
   [0.023, 0.219], is contradicted by the secondary endpoint (BP −0.026
   [−0.047, −0.007], MF −0.045 [−0.079, −0.014] when the relative test is
   added to input propagation); no rung differs significantly from it on
   the primary endpoint (the v3 difference of relative test plus output
   propagation, −0.071, was the old scorer spending the budget on ancestor
-  rows). Correction to the text above: all-species training does not raise
-  F_max at IC ≥ 2 in every rung; it does in 25 of 27 rung × aspect
-  comparisons, the exceptions being MF with input propagation plus the
-  relative test (`supra_input_relative` and `full`, 0.270 → 0.263).
+  rows).
 - [ ] **GO production trains on all species (D9, 2026-12-22); rerun what
   is built from it.** Owner's decision: GO trains on every species GOA
   annotates by default; human-only stays available. Evidence, t0 cells v4
-  against v4_allspecies (same evaluation): `overall-test` protein-level
-  F_max at IC ≥ 2 BP 0.159 → 0.202, MF 0.301 → 0.332, CC 0.142 → 0.206;
-  72.5% against 17.2% of the InterPro2GO pairs curators added later
-  recovered (recall). Caveats kept with it: runtime in minutes (150.8 s
+  against v4_allspecies (same evaluation; each cell's own intervals, no
+  paired test across the cells): at the same budget of 3,937, `overall-test`
+  precision against the InterPro2GO pairs curators added later is 0.157
+  [0.111, 0.211] against 0.084 [0.036, 0.143], recall at the budget 0.132
+  against 0.045. Unbudgeted recall, 72.5% against 17.2%, comes from 970,929
+  predicted pairs against 123,526, with precision over all predictions
+  falling from 0.084 to 0.049. Protein-level F_max at IC ≥ 2, point
+  estimates: BP 0.159 → 0.202, MF 0.301 → 0.332, CC 0.142 → 0.206. Caveats kept with it: runtime in minutes (150.8 s
   `overall-test`, 813 s `paper-model`), support inflated ~2.44× by
   orthology, 75.8% projected annotation in the all-species `manual`
   universe (`MULTISPECIES_BACKGROUND.md`). Implemented in the production
@@ -526,10 +545,19 @@ implementation.
   - [ ] rerun the GO surprise ranking on `go_allspecies_baseline` with
     `--species allspecies` (the 2026-12-01 chain ranked `go_baseline`) and
     the published-dcGO comparison on `ssf/go_allspecies_baseline`;
-  - [ ] decide whether the Swiss-Prot layers (EC, keyword, subcellular,
-    ligand, cofactor, Rhea, the `DR` vocabularies) should follow: their
-    annotation is all-species too, but no held-out test covers them
-    trained on all species, so D9 was applied to GO only.
+  - [ ] owner to confirm that D9 stops at GO: the decision text also
+    covers "any other layer that has an all-species annotation set", and
+    the Swiss-Prot layers (EC, keyword, subcellular, ligand, cofactor,
+    Rhea, the `DR` vocabularies) have one, but no held-out test covers
+    them trained on all species, so they were left human;
+  - [ ] owner to confirm that the experimental-evidence GO cells should
+    move to all species (`go_allspecies_experimental_*`): the matrix no
+    longer makes a human experimental-evidence GO cell, so
+    `paper/EVIDENCE_LEDGER.md` M5/M6 (human, 2026-08-18) have no current
+    counterpart;
+  - [ ] a paired bootstrap of protein-level F_max across the human and
+    all-species t0 cells (same proteins), to replace the point estimates
+    quoted above.
 - [ ] **Settle the two open rules of the pre-registered primary endpoint**
   (gap noted under "Pre-registered evaluation" above), before it picks the
   production configuration. Any answer given now comes after the t0 cells
@@ -579,16 +607,18 @@ implementation.
   endpoint, the secondary endpoint breaking ties). The candidates are the
   named configurations of "Phase A status" item 4: `overall-test` (ablation
   rung `supra`), `paper-model` (rung `full`), or a `custom` mix (the other
-  rungs). **Chosen 2026-12-22 (D6 outcome): `overall-test`**, by the rule
-  applied to the all-species t0 cell (first item). Post hoc, and the two
+  rungs). **Chosen 2026-12-22 (D6 outcome): `overall-test`.** On the
+  all-species t0 cell (first item) the rule ties `single`, `supra` and
+  `supra_output`; the owner kept supra-domains. Post hoc, and the two
   open rules of the primary endpoint (second item) were not settled first:
   the rule was applied with the budget and pooled aspects as implemented.
-  Still to decide on the same evidence, below. Supra-domains
-  are judged by the association-level endpoint (temporal enrichment), not by
+  Supra-domains are judged by the association-level endpoint (temporal enrichment), not by
   protein-level F_max: a supra-domain association rarely changes a protein's
   ranked term list, so the ablation's small protein-level effect is
-  uninformative, not negative (`REVIEW_2026-10-15.md` §2). Decide on the same
-  evidence:
+  uninformative, not negative (`REVIEW_2026-10-15.md` §2). The two decisions
+  still open on the same evidence moved to the next item.
+- [ ] **Decide the evidence floors left open by the configuration choice**
+  (moved from the item above on 2026-12-22):
   - a minimum-support or effect-size policy, rather than only exposing
     `--min-support`;
   - the HPO collapse under `paper-model` plus `--min-ic 1` (996 → 38

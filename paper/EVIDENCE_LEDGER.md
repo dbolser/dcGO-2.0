@@ -465,6 +465,12 @@ obtained by filtering the cell's significant TSV on `domain_type = single`
 (verified per cell on 2026-08-18); single and supra are separate BH families
 (M9), so each single count is FDR < 0.01 within its own family.
 
+Cell names here are those of the 2026-08-18 matrix. Since D9 (2026-12-22)
+the matrix trains GO on all species: `go_baseline`/`go_paperparity` became
+`go_human_*`, and the experimental-evidence cells are made on all species
+only (`go_allspecies_experimental_*`), so M5 and M6 (human
+`go_experimental_*`) have no counterpart in the current matrix.
+
 | ID | Claim | Value | Source (file : locator) | What was actually measured | Verdict |
 | --- | --- | --- | --- | --- | --- |
 | M0 | Matrix shape | 63 cells, 0 failures | `results/production/matrix.log`; driver `scripts/run_production_matrix.py` (commit `d166013`); every cell's manifest `status = completed` (verified) | One baseline cell per runnable ontology, paper-parity where a hierarchy exists, plus the GO all-species and experimental-evidence variants | supported |
