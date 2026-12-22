@@ -319,10 +319,10 @@ unchanged and 333,478 are supra-domain (14,541,186 before)
   the newly added InterPro2GO pairs (recall 0.132 against 0.172) and its
   F_max is unchanged within the bootstrap interval. `overall-test` stays the
   default (D6, 2026-12-22, post hoc): on the all-species t0 cell it has the
-  highest temporal precision at the fixed budget (of its top 3,937
-  single-domain associations, those on domains that later gained an
-  InterPro2GO pair, the share that are pairs curators added: 0.157 [0.111,
-  0.211]), above `paper-model` by +0.068 [+0.007, +0.124]; `paper-model` is
+  highest temporal precision at the fixed budget (its top 3,937 direct
+  single-domain associations are extended to their GO ancestors and
+  deduplicated; of those pairs on domains that later gained an InterPro2GO
+  pair, the share that are pairs curators added: 0.157 [0.111, 0.211]), above `paper-model` by +0.068 [+0.007, +0.124]; `paper-model` is
   also below the `single` rung on protein-level MF F_max at IC ≥ 2 (−0.068
   [−0.105, −0.032]).
   `paper-model` stays available.
