@@ -511,10 +511,11 @@ Two independent checks live in `validation/` (see
   > is understated (evaluator fix of 2026-10-07; `VALIDATION_PLAN.md` §2
   > correction). Re-scoring is listed in `TODO.md`.
 
-  dcGO beats naive at face value on BP; MF (whose truth is dominated by
-  `protein binding`) and CC flip to dcGO on informative terms (IC ≥ 2), where
-  dcGO beats both baselines in every aspect (1.4–22× above the random-domain
-  null after the 2026-10-07 sweep fix). See VALIDATION_PLAN.md §2.
+  On the corrected §4 cohort (2026-10-07 sweep fix), dcGO beats naive on F_max
+  in BP and MF at IC ≥ 2 and IC ≥ 4, while naive leads at IC ≥ 0 in MF and CC
+  and in CC at IC ≥ 2 (BP at IC ≥ 0 and CC at IC ≥ 4 are ties); dcGO clears the
+  random-domain null in every aspect × IC cell (1.4–22× above the null mean).
+  See VALIDATION_PLAN.md §2 and §4.
 
 ---
 

@@ -945,7 +945,8 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(
             "Not the output of a completed run, so not released:\n  "
             + "\n  ".join(unfinished)
-            + "\nRerun those cells (scripts/run_production_matrix.py) first."
+            + "\nMove any completed-but-corrupt cell directory aside, then "
+            "rerun those cells (scripts/run_production_matrix.py)."
         )
 
     missing_inputs = [str(path) for path in NAME_INPUTS.values() if not path.exists()]
